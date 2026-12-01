@@ -1,7 +1,7 @@
 <div align="center">
 
 <a href="https://github.com/YosyGIT/pulso-yt">
-  <img src="https://raw.githubusercontent.com/YosyGIT/pulso-yt/main/pulso.svg" width="96" height="96" alt="Pulso Logo">
+  <img src="https://raw.githubusercontent.com/YosyGIT/pulso-yt/main//src/assets/pulso.svg" width="96" height="96" alt="Pulso Logo">
 </a>
 
 # Pulso

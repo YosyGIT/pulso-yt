@@ -2,6 +2,38 @@
 
 Todos los cambios notables de **Pulso** se documentan en este archivo.
 
+## [1.5.24] - 2026-12-01
+
+### Corregido
+- Acotada la búsqueda del botón de confirmación dentro de los diálogos de YouTube (`yt-confirm-dialog-renderer` / `tp-yt-paper-dialog`), apuntando al botón interno de confirmar y evitando quedarse con contenedores o nodos padres que no disparan la acción.
+- Añadida una secuencia completa de eventos de puntero y ratón (`pointerdown`, `mousedown`, `pointerup`, `mouseup`, `click`) para activar correctamente los controles modernos de la interfaz de YouTube y confirmar la baja real de suscripciones.
+
+## [1.5.23] - 2026-12-01
+
+### Añadido
+- Restaurado el flujo de baja de suscripciones desde el panel tras el cambio temporal de `v1.5.22`, recorriendo nodos descendientes y `shadowRoot` en el renderer del canal y en los diálogos de confirmación.
+
+## [1.5.22] - 2026-12-01
+
+### Cambiado
+- Sustituida temporalmente la acción de baja por el marcado de canales seleccionados como revisados en la sesión actual, manteniendo la detección de inactividad, avatares y enlaces directos.
+
+## [1.5.21] - 2026-12-01
+
+### Mejorado
+- Ampliada la inspección de diálogos de confirmación (`yt-confirm-dialog-renderer` y `tp-yt-paper-dialog`) recorriendo elementos interactivos y `shadowRoot` para localizar el botón de anular suscripción.
+
+## [1.5.20] - 2026-12-01
+
+### Corregido
+- Mejorada la localización del `ytd-channel-renderer` correspondiente a cada canal comparando rutas normalizadas en minúsculas y el nombre del canal en el DOM cuando la ruta canónica difiere del enlace mostrado en `/feed/channels`.
+
+## [1.5.19] - 2026-12-01
+
+### Corregido
+- Sustituida la baja directa por petición `fetch` hacia `subscription/unsubscribe` (que devolvía error `400` en YouTube) por la interacción directa sobre el botón del canal en `/feed/channels` y su confirmación en interfaz.
+- Validado el cambio de estado del botón tras pulsar para marcar la baja únicamente cuando se confirma en la vista, evitando falsos positivos.
+
 ## [1.5.8] - 2026-12-01
 
 ### Cambiado

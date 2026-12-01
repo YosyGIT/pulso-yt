@@ -1,4 +1,4 @@
-/* Pulso v1.5.8 — Creado por YosyGIT
+/* Pulso v1.5.24 — Creado por YosyGIT
    Auditoría y limpieza de suscripciones inactivas en YouTube.
    Pegar en la consola estando en https://www.youtube.com/feed/channels (con sesión iniciada). */
 (() => {
@@ -6,12 +6,11 @@
 
     const APP = 'Pulso';
     const AUTHOR = 'YosyGIT';
-    const VERSION = '1.5.8';
+    const VERSION = '1.5.24';
     const SVG_NS = 'http://www.w3.org/2000/svg';
-    const AUTO_RUN_KEY = 'pulso_yt_autorun_v1';
 
     if (location.hostname !== 'www.youtube.com') {
-        alert('Abre https://www.youtube.com/feed/channels con tu sesión iniciada y pega el script allí.');
+        alert('Abre https://www.youtube.com/feed/channels con sesión iniciada y pega el script allí.');
         return;
     }
 
@@ -22,7 +21,7 @@
         defaultValue: 12,
         defaultUnit: 'months', // 'months' | 'years'
         scanDelayMs: 550,
-        unfollowDelayMs: 1800,
+        unfollowDelayMs: 2000,
         pauseEvery: 10,
         pauseDurationMs: 8000,
         startMinimized: false
@@ -37,7 +36,7 @@
         minimized: CONFIG.startMinimized,
         channels: [],
         selected: new Set(),
-        statusText: 'Listo. Elige el tiempo sin actividad y pulsa "Analizar canales".',
+        statusText: 'Elige a partir de cuánto tiempo sin subir vídeos quieres revisar y pulsa "Analizar canales".',
         alertWarning: null,
         progress: { current: 0, total: 0 }
     };
@@ -55,6 +54,22 @@
             return `${val} ${val === 1 ? 'año' : 'años'} (${val * 12} meses)`;
         }
         return `${val} ${val === 1 ? 'mes' : 'meses'}`;
+    }
+
+    function formatMonthsAndYears(months) {
+        const m = Math.max(0, Math.floor(Number(months) || 0));
+        const monthLabel = `${m} ${m === 1 ? 'mes' : 'meses'}`;
+        if (m < 12) return monthLabel;
+
+        const years = Math.floor(m / 12);
+        const remMonths = m % 12;
+        const yearText = `${years} ${years === 1 ? 'año' : 'años'}`;
+
+        if (remMonths === 0) {
+            return `${monthLabel} (${yearText})`;
+        }
+        const remText = `${remMonths} ${remMonths === 1 ? 'mes' : 'meses'}`;
+        return `${monthLabel} (${yearText} y ${remText})`;
     }
 
     function sanitizePath(href) {
@@ -94,30 +109,46 @@
         return null;
     }
 
-    function parseRelativeMonths(text) {
-        if (!text || typeof text !== 'string') return null;
-        const clean = text
+    function extractAvatarFromThumbnails(thumbs) {
+        if (!Array.isArray(thumbs) || !thumbs.length) return null;
+        for (let i = thumbs.length - 1; i >= 0; i--) {
+            const clean = sanitizeAvatarUrl(thumbs[i]?.url);
+            if (clean) return clean;
+        }
+        return null;
+    }
+
+    function normalizeText(text) {
+        return String(text || '')
             .toLowerCase()
             .normalize('NFD')
             .replace(/[\u0300-\u036f]/g, '')
             .replace(/\s+/g, ' ')
             .trim();
+    }
 
+    function parseRelativeMonths(text) {
+        if (!text || typeof text !== 'string') return null;
+        const clean = normalizeText(text);
         if (!clean) return null;
+
         if (/en vivo|live|estreno|upcoming|pronto|ahora|just now/.test(clean) && !/\d/.test(clean)) {
             return 0;
         }
 
         const relMatch = clean.match(
-            /(?:hace\s*)?(\d+(?:[.,]\d+)?)\s*(anos?|ano|years?|yr|yrs|meses?|mes|months?|mo|semanas?|sem|weeks?|wk|wks|dias?|dia|days?|d|horas?|hora|hours?|h|minutos?|minuto|minutes?|min|segundos?|segundo|seconds?|s)(?:\s+(?:atras|ago))?\b/
+            /(?:hace\s*)?(\d+(?:[.,]\d+)?)\s*(anos?|ano|a|years?|yr|yrs|meses?|mes|m|months?|mo|semanas?|sem|weeks?|wk|wks|dias?|dia|days?|d|horas?|hora|hours?|h|minutos?|minuto|minutes?|min|segundos?|segundo|seconds?|s)(?:\s+(?:atras|ago))?(?=$|[^a-z])/
         );
         if (relMatch) {
+            const hasContext = /(?:hace|atras|ago)\b/.test(clean) || !/^[amhdws]$/.test(relMatch[2]);
+            if (!hasContext) return null;
+
             const n = Math.floor(Number(relMatch[1].replace(',', '.')));
             const safeN = Number.isFinite(n) && n >= 0 ? n : 0;
             const unit = relMatch[2];
 
-            if (/^(ano|anos|year|years|yr|yrs)$/.test(unit)) return safeN * 12;
-            if (/^(mes|meses|month|months|mo)$/.test(unit)) return safeN;
+            if (/^(ano|anos|a|year|years|yr|yrs)$/.test(unit)) return safeN * 12;
+            if (/^(mes|meses|m|month|months|mo)$/.test(unit)) return safeN;
             if (/^(semana|semanas|sem|week|weeks|wk|wks)$/.test(unit)) return Math.floor(safeN / 4);
             if (/^(dia|dias|day|days|d|hora|horas|hour|hours|h|minuto|minutos|minute|minutes|min|segundo|segundos|second|seconds|s)$/.test(unit)) {
                 return 0;
@@ -128,7 +159,7 @@
     }
 
     function collectStrings(node, out = [], depth = 0) {
-        if (!node || depth > 9) return out;
+        if (!node || depth > 11) return out;
         if (typeof node === 'string') {
             const s = node.trim();
             if (s) out.push(s);
@@ -178,12 +209,27 @@
         return null;
     }
 
+    function extractPublishedTextFromHtml(html) {
+        if (!html || typeof html !== 'string') return null;
+        const matches = html.match(
+            /(?:hace\s+\d+\s+(?:anos?|ano|a|meses?|mes|m|semanas?|sem|dias?|dia|d|horas?|hora|h|minutos?|minuto|min)|\d+\s+(?:years?|yr|yrs|months?|mo|weeks?|wk|wks|days?|d|hours?|h|minutes?|min)\s+ago)/gi
+        ) || [];
+
+        for (const raw of matches) {
+            const cleaned = raw.trim();
+            if (parseRelativeMonths(cleaned) !== null) {
+                return cleaned;
+            }
+        }
+        return null;
+    }
+
     function findVideoNodesDeep(root) {
         const found = [];
         const seen = new Set();
 
         function walk(node, depth = 0) {
-            if (!node || typeof node !== 'object' || depth > 24 || seen.has(node)) return;
+            if (!node || typeof node !== 'object' || depth > 28 || seen.has(node)) return;
             seen.add(node);
 
             if (Array.isArray(node)) {
@@ -210,11 +256,12 @@
     }
 
     function formatActivityLabel(item) {
-        if (item.error) return item.error;
-        if (!item.scanned) return 'Sin analizar';
+        if (item.unsubError) return item.unsubError;
+        if (item.error) return 'No se pudo comprobar';
+        if (!item.scanned) return 'Pendiente';
         if (item.publishedText) return `Último vídeo: ${item.publishedText}`;
         if (item.noVideosConfirmed) return 'Sin vídeos publicados';
-        return 'Fecha no detectada';
+        return 'Fecha no disponible';
     }
 
     function createLogoSvg(size = 22) {
@@ -239,11 +286,16 @@
     function extractAvatarFromRenderer(el) {
         const imgs = [...el.querySelectorAll('img')];
         for (const img of imgs) {
+            const srcsetFirst = (img.getAttribute('srcset') || '')
+                .split(',')
+                .map(part => part.trim().split(/\s+/)[0])
+                .find(Boolean);
             const candidates = [
                 img.currentSrc,
                 img.getAttribute('src'),
                 img.getAttribute('data-src'),
-                img.dataset?.src
+                img.dataset?.src,
+                srcsetFirst
             ];
             for (const raw of candidates) {
                 const clean = sanitizeAvatarUrl(raw);
@@ -259,12 +311,15 @@
             'a#channel-info[href]',
             'a.channel-link[href]',
             'a[href^="/@"]',
-            'a[href^="/channel/"]'
+            'a[href^="/channel/"]',
+            'a[href]'
         ];
         for (const sel of selectors) {
-            const a = el.querySelector(sel);
-            const p = sanitizePath(a?.getAttribute('href'));
-            if (p) return p;
+            const anchors = [...el.querySelectorAll(sel)];
+            for (const a of anchors) {
+                const p = sanitizePath(a?.getAttribute('href'));
+                if (p) return p;
+            }
         }
         return null;
     }
@@ -281,19 +336,183 @@
         return null;
     }
 
+    function extractPathFromHtml(html, fallbackPath) {
+        const rxList = [
+            /"vanityChannelUrl"\s*:\s*"https?:\/\/www\.youtube\.com(\/[^"]+)"/,
+            /"channelUrl"\s*:\s*"https?:\/\/www\.youtube\.com(\/[^"]+)"/,
+            /<link\s+rel="canonical"\s+href="https?:\/\/www\.youtube\.com(\/[^"]+)"/i,
+            /"ownerUrls"\s*:\s*\[\s*"https?:\/\/www\.youtube\.com(\/[^"]+)"/
+        ];
+        for (const rx of rxList) {
+            const m = html.match(rx);
+            if (m?.[1]) {
+                const clean = sanitizePath(m[1]);
+                if (clean) return clean;
+            }
+        }
+        return fallbackPath;
+    }
+
+    function findDomChannelRenderer(channel) {
+        const renderers = [...document.querySelectorAll('ytd-channel-renderer')];
+        const targetPathNorm = normalizeText(channel.path);
+        const targetNameNorm = normalizeText(channel.name);
+
+        for (const el of renderers) {
+            const p = sanitizePath(extractChannelLinkFromRenderer(el));
+            const pNorm = normalizeText(p);
+            if (pNorm && targetPathNorm && (pNorm === targetPathNorm || targetPathNorm.endsWith(pNorm) || pNorm.endsWith(targetPathNorm))) {
+                return el;
+            }
+        }
+
+        if (targetNameNorm) {
+            for (const el of renderers) {
+                const nameEl = el.querySelector('#text.ytd-channel-name') || el.querySelector('a#channel-title, span#title');
+                const rName = normalizeText(nameEl?.textContent || '');
+                if (rName && rName === targetNameNorm) {
+                    return el;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    function collectDeepButtons(root) {
+        const out = [];
+        const seen = new Set();
+
+        function walk(node, depth = 0) {
+            if (!node || depth > 12 || seen.has(node)) return;
+            seen.add(node);
+
+            if (node.nodeType === 1) {
+                if ((node.tagName || '').toLowerCase() === 'button') {
+                    out.push(node);
+                }
+                if (node.shadowRoot) {
+                    walk(node.shadowRoot, depth + 1);
+                }
+                for (const child of node.children || []) {
+                    walk(child, depth + 1);
+                }
+            } else if (node.nodeType === 11) {
+                for (const child of node.children || []) {
+                    walk(child, depth + 1);
+                }
+            }
+        }
+
+        walk(root, 0);
+        return out;
+    }
+
+    function fireUserActivation(el) {
+        if (!el) return;
+        const rect = el.getBoundingClientRect?.() || { left: 10, top: 10, width: 20, height: 20 };
+        const cx = Math.round(rect.left + rect.width / 2);
+        const cy = Math.round(rect.top + rect.height / 2);
+        const common = {
+            bubbles: true,
+            cancelable: true,
+            composed: true,
+            view: window,
+            clientX: cx,
+            clientY: cy,
+            button: 0,
+            buttons: 1
+        };
+
+        try { el.focus?.({ preventScroll: true }); } catch { }
+        try { el.dispatchEvent(new PointerEvent('pointerdown', { ...common, pointerId: 1, pointerType: 'mouse', isPrimary: true })); } catch { }
+        try { el.dispatchEvent(new MouseEvent('mousedown', common)); } catch { }
+        try { el.dispatchEvent(new PointerEvent('pointerup', { ...common, buttons: 0, pointerId: 1, pointerType: 'mouse', isPrimary: true })); } catch { }
+        try { el.dispatchEvent(new MouseEvent('mouseup', { ...common, buttons: 0 })); } catch { }
+        el.click?.();
+        try { el.dispatchEvent(new MouseEvent('click', { ...common, buttons: 0 })); } catch { }
+    }
+
+    function isButtonUnsubscribed(btn) {
+        if (!btn || !btn.isConnected) return true;
+        const aria = normalizeText(btn.getAttribute('aria-label') || '');
+        const txt = normalizeText(btn.innerText || btn.textContent || '');
+        const combined = `${aria} ${txt}`.trim();
+        const stillSubscribed = /\banular suscripcion\b|\bsuscrito\/a\b|\bsuscrit[oa]s?\b|\bsubscribed\b|\bunsubscribe\b/.test(combined);
+        const isSubscribeNow = /\bsuscribirse\b|\bsubscribe\b/.test(combined) && !stillSubscribed;
+        return isSubscribeNow;
+    }
+
+    async function tryDomUnsubscribe(channel) {
+        const renderer = findDomChannelRenderer(channel);
+        if (!renderer) return false;
+
+        const buttons = collectDeepButtons(renderer);
+        const subBtn =
+            buttons.find(b => /\banular suscripcion\b|\bunsubscribe\b/.test(normalizeText(b.getAttribute?.('aria-label') || ''))) ||
+            buttons.find(b => /\bsuscrito\/a\b|\bsuscrit[oa]s?\b|\bsubscribed\b/.test(normalizeText(`${b.innerText || b.textContent || ''} ${b.getAttribute?.('aria-label') || ''}`))) ||
+            renderer.querySelector('ytd-subscribe-button-renderer button, yt-subscribe-button-view-model button');
+
+        if (!subBtn) return false;
+        if (isButtonUnsubscribed(subBtn)) return true;
+
+        subBtn.scrollIntoView({ block: 'center', behavior: 'instant' });
+        await sleep(150);
+        fireUserActivation(subBtn);
+
+        let confirmedClick = false;
+        for (let attempt = 0; attempt < 15; attempt++) {
+            await sleep(220);
+            const dialogs = [...document.querySelectorAll('yt-confirm-dialog-renderer, tp-yt-paper-dialog')];
+            for (const dlg of dialogs) {
+                const dlgText = normalizeText(dlg.innerText || dlg.textContent || '');
+                if (!/anular tu suscripcion|anular suscripcion|unsubscribe/.test(dlgText)) continue;
+
+                const confirmHost = dlg.querySelector('#confirm-button');
+                const confirmInnerBtn = confirmHost
+                    ? (collectDeepButtons(confirmHost)[0] || confirmHost)
+                    : null;
+
+                const exactBtn = confirmInnerBtn || collectDeepButtons(dlg).find(b => {
+                    const t = normalizeText(`${b.innerText || b.textContent || ''} ${b.getAttribute?.('aria-label') || ''}`);
+                    return /^(anular suscripcion|dejar de suscribir|unsubscribe)$/.test(t);
+                });
+
+                if (exactBtn) {
+                    fireUserActivation(exactBtn);
+                    if (confirmHost && confirmHost !== exactBtn) {
+                        confirmHost.click?.();
+                    }
+                    confirmedClick = true;
+                    break;
+                }
+            }
+            if (confirmedClick) break;
+        }
+
+        for (let check = 0; check < 14; check++) {
+            await sleep(250);
+            if (!renderer.isConnected || isButtonUnsubscribed(subBtn)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     const YT_ADAPTERS = {
         v1_web: {
             meta: {
                 id: 'v1_web',
                 author: AUTHOR,
-                description: 'DOM /feed/channels (ruta exacta sin reescritura de @) + ytInitialData en /videos + subscription/unsubscribe'
+                description: 'DOM + avatares + detección de actividad + baja en interfaz'
             },
 
             getSubscriptionsFromDom() {
                 const nodes = document.querySelectorAll('ytd-channel-renderer');
                 const map = new Map();
                 for (const el of nodes) {
-                    const nameEl = el.querySelector('#text.ytd-channel-name');
+                    const nameEl = el.querySelector('#text.ytd-channel-name') || el.querySelector('a#channel-title, span#title');
                     const path = extractChannelLinkFromRenderer(el);
                     const name = nameEl?.textContent?.trim() || '';
                     const avatar = extractAvatarFromRenderer(el);
@@ -313,6 +532,7 @@
                                 monthsAgo: null,
                                 inactive: false,
                                 unsubscribed: false,
+                                unsubError: null,
                                 error: null
                             });
                         } else if (!map.get(path).avatar && avatar) {
@@ -341,44 +561,85 @@
                 return null;
             },
 
-            parseLatestVideo(data) {
-                const tabs = data?.contents?.twoColumnBrowseResultsRenderer?.tabs;
-                if (!Array.isArray(tabs)) {
-                    return { schemaOk: false, error: 'Estructura de pestañas cambiada en ytInitialData' };
-                }
-
-                const videosTab = tabs.find(t =>
-                    t?.tabRenderer?.selected || /videos|vídeos/i.test(t?.tabRenderer?.title || '')
-                ) || tabs[1] || tabs[0];
-
-                const scope = videosTab?.tabRenderer?.content || data?.contents?.twoColumnBrowseResultsRenderer;
+            findFirstDateInScope(scope) {
                 const candidates = findVideoNodesDeep(scope);
-
                 for (const vid of candidates) {
                     const publishedText = extractPublishedTextFromVideoNode(vid);
                     if (publishedText) {
-                        const monthsAgo = parseRelativeMonths(publishedText);
-                        if (monthsAgo === null) {
-                            console.debug(`[${APP}] Texto de fecha no reconocido:`, publishedText);
-                        }
                         return {
-                            schemaOk: true,
-                            hasVideos: true,
-                            noVideosConfirmed: false,
                             publishedText,
-                            monthsAgo
+                            monthsAgo: parseRelativeMonths(publishedText),
+                            hasVideos: true
                         };
                     }
                 }
 
-                const emptyText = collectStrings(videosTab?.tabRenderer?.content || {}, [], 0).join(' ');
-                const noVideosConfirmed = /este canal no tiene ningun video|this channel has no videos|no videos/i.test(
-                    emptyText.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-                );
+                const scopeStrings = collectStrings(scope, [], 0);
+                for (const str of scopeStrings) {
+                    if (parseRelativeMonths(str) !== null) {
+                        return {
+                            publishedText: str,
+                            monthsAgo: parseRelativeMonths(str),
+                            hasVideos: true
+                        };
+                    }
+                }
+
+                return {
+                    publishedText: null,
+                    monthsAgo: null,
+                    hasVideos: candidates.length > 0
+                };
+            },
+
+            parseLatestVideo(data, rawHtml = '') {
+                const browseRoot = data?.contents?.twoColumnBrowseResultsRenderer;
+                const tabs = browseRoot?.tabs;
+                if (!Array.isArray(tabs) && !browseRoot) {
+                    return { schemaOk: false, error: 'No se pudo leer el canal' };
+                }
+
+                const videosTab = Array.isArray(tabs)
+                    ? (tabs.find(t => /videos|vídeos/i.test(t?.tabRenderer?.title || '')) ||
+                        tabs.find(t => t?.tabRenderer?.selected) ||
+                        tabs[1] ||
+                        tabs[0])
+                    : null;
+
+                const primaryScope = videosTab?.tabRenderer?.content || browseRoot;
+                let found = this.findFirstDateInScope(primaryScope);
+
+                if (!found.publishedText && browseRoot) {
+                    found = this.findFirstDateInScope(browseRoot);
+                }
+
+                if (!found.publishedText && rawHtml) {
+                    const htmlDate = extractPublishedTextFromHtml(rawHtml);
+                    if (htmlDate) {
+                        found = {
+                            publishedText: htmlDate,
+                            monthsAgo: parseRelativeMonths(htmlDate),
+                            hasVideos: true
+                        };
+                    }
+                }
+
+                if (found.publishedText) {
+                    return {
+                        schemaOk: true,
+                        hasVideos: true,
+                        noVideosConfirmed: false,
+                        publishedText: found.publishedText,
+                        monthsAgo: found.monthsAgo
+                    };
+                }
+
+                const emptyText = normalizeText(collectStrings(primaryScope || {}, [], 0).join(' '));
+                const noVideosConfirmed = /este canal no tiene ningun video|this channel has no videos|no videos/.test(emptyText);
 
                 return {
                     schemaOk: true,
-                    hasVideos: candidates.length > 0,
+                    hasVideos: found.hasVideos,
                     noVideosConfirmed,
                     publishedText: null,
                     monthsAgo: null
@@ -387,69 +648,97 @@
 
             async checkChannelActivity(channel) {
                 const liveAvatar = channel.avatar || findLiveAvatarForPath(channel.path);
-                const workingPath = channel.path;
+                let workingPath = channel.path;
                 const baseChannel = liveAvatar ? { ...channel, avatar: liveAvatar, url: location.origin + workingPath } : channel;
 
                 let res = await fetch(`${workingPath}/videos`, { credentials: 'same-origin' });
 
                 if (res.status === 404) {
-                    const fallbackRes = await fetch(workingPath, { credentials: 'same-origin' });
-                    if (fallbackRes.ok) {
-                        const fallbackHtml = await fallbackRes.text();
-                        const fallbackData = this.extractYtInitialData(fallbackHtml);
-                        const canonicalUrl = fallbackData?.metadata?.channelMetadataRenderer?.vanityChannelUrl || fallbackData?.metadata?.channelMetadataRenderer?.channelUrl;
-                        const resolvedCanonicalPath = sanitizePath(canonicalUrl);
-                        const targetPath = resolvedCanonicalPath || workingPath;
+                    const baseRes = await fetch(workingPath, { credentials: 'same-origin' });
+                    if (baseRes.ok) {
+                        const baseHtml = await baseRes.text();
+                        const resolvedFromHtml = extractPathFromHtml(baseHtml, workingPath);
+                        if (resolvedFromHtml !== workingPath) {
+                            workingPath = resolvedFromHtml;
+                            res = await fetch(`${workingPath}/videos`, { credentials: 'same-origin' });
+                        }
 
-                        const tabs = fallbackData?.contents?.twoColumnBrowseResultsRenderer?.tabs;
-                        const videosTabObj = Array.isArray(tabs)
-                            ? tabs.find(t => /videos|vídeos/i.test(t?.tabRenderer?.title || '') || t?.tabRenderer?.endpoint?.commandMetadata?.webCommandMetadata?.url?.endsWith('/videos'))
-                            : null;
-                        const videosUrl = videosTabObj?.tabRenderer?.endpoint?.commandMetadata?.webCommandMetadata?.url;
-                        if (videosUrl) {
-                            const cleanVideosPath = sanitizePath(videosUrl.replace(/\/videos$/, '')) || targetPath;
-                            res = await fetch(`${cleanVideosPath}/videos`, { credentials: 'same-origin' });
-                        } else if (fallbackData) {
-                            const parsedFallback = this.parseLatestVideo(fallbackData);
-                            if (parsedFallback.schemaOk !== false) {
-                                return {
-                                    ...baseChannel,
-                                    path: targetPath,
-                                    url: location.origin + targetPath,
-                                    scanned: true,
-                                    hasVideos: parsedFallback.hasVideos,
-                                    noVideosConfirmed: parsedFallback.noVideosConfirmed,
-                                    publishedText: parsedFallback.publishedText,
-                                    monthsAgo: parsedFallback.monthsAgo,
-                                    error: null
-                                };
+                        if (!res.ok) {
+                            const baseData = this.extractYtInitialData(baseHtml);
+                            const metaAvatar = extractAvatarFromThumbnails(baseData?.metadata?.channelMetadataRenderer?.avatar?.thumbnails) || baseChannel.avatar;
+                            const tabs = baseData?.contents?.twoColumnBrowseResultsRenderer?.tabs;
+                            const videosTabObj = Array.isArray(tabs)
+                                ? tabs.find(t => /videos|vídeos/i.test(t?.tabRenderer?.title || '') || t?.tabRenderer?.endpoint?.commandMetadata?.webCommandMetadata?.url?.endsWith('/videos'))
+                                : null;
+                            const videosUrl = videosTabObj?.tabRenderer?.endpoint?.commandMetadata?.webCommandMetadata?.url;
+                            if (videosUrl) {
+                                const cleanVideosPath = sanitizePath(videosUrl.replace(/\/videos$/, '')) || workingPath;
+                                workingPath = cleanVideosPath;
+                                res = await fetch(`${workingPath}/videos`, { credentials: 'same-origin' });
+                            } else if (baseData) {
+                                const parsedFallback = this.parseLatestVideo(baseData, baseHtml);
+                                if (parsedFallback.schemaOk !== false) {
+                                    return {
+                                        ...baseChannel,
+                                        avatar: metaAvatar,
+                                        path: workingPath,
+                                        url: location.origin + workingPath,
+                                        scanned: true,
+                                        hasVideos: parsedFallback.hasVideos,
+                                        noVideosConfirmed: parsedFallback.noVideosConfirmed,
+                                        publishedText: parsedFallback.publishedText,
+                                        monthsAgo: parsedFallback.monthsAgo,
+                                        error: null
+                                    };
+                                }
                             }
                         }
-                    } else if (fallbackRes.status === 404) {
-                        return { ...baseChannel, scanned: true, error: 'Canal no disponible (404)' };
+                    } else if (baseRes.status === 404) {
+                        return { ...baseChannel, path: workingPath, url: location.origin + workingPath, scanned: true, error: 'Canal no disponible' };
                     }
                 }
 
                 if (!res.ok) {
-                    return { ...baseChannel, scanned: true, error: `HTTP ${res.status}` };
+                    return { ...baseChannel, path: workingPath, url: location.origin + workingPath, scanned: true, error: 'No se pudo comprobar' };
                 }
 
                 const html = await res.text();
                 const data = this.extractYtInitialData(html);
+                const resolvedAvatar =
+                    baseChannel.avatar ||
+                    extractAvatarFromThumbnails(data?.metadata?.channelMetadataRenderer?.avatar?.thumbnails) ||
+                    null;
+
                 if (!data) {
-                    return { ...baseChannel, scanned: true, error: 'No se pudo leer ytInitialData' };
+                    const fallbackText = extractPublishedTextFromHtml(html);
+                    if (fallbackText) {
+                        return {
+                            ...baseChannel,
+                            avatar: resolvedAvatar,
+                            path: workingPath,
+                            url: location.origin + workingPath,
+                            scanned: true,
+                            hasVideos: true,
+                            noVideosConfirmed: false,
+                            publishedText: fallbackText,
+                            monthsAgo: parseRelativeMonths(fallbackText),
+                            error: null
+                        };
+                    }
+                    return { ...baseChannel, avatar: resolvedAvatar, path: workingPath, url: location.origin + workingPath, scanned: true, error: 'No se pudo comprobar' };
                 }
 
                 const canonicalUrl = data?.metadata?.channelMetadataRenderer?.vanityChannelUrl || data?.metadata?.channelMetadataRenderer?.channelUrl;
-                const resolvedPath = sanitizePath(canonicalUrl) || workingPath;
+                const resolvedPath = sanitizePath(canonicalUrl) || extractPathFromHtml(html, workingPath);
 
-                const parsed = this.parseLatestVideo(data);
+                const parsed = this.parseLatestVideo(data, html);
                 if (parsed.schemaOk === false) {
-                    return { ...baseChannel, path: resolvedPath, url: location.origin + resolvedPath, scanned: true, error: parsed.error };
+                    return { ...baseChannel, avatar: resolvedAvatar, path: resolvedPath, url: location.origin + resolvedPath, scanned: true, error: 'No se pudo comprobar' };
                 }
 
                 return {
                     ...baseChannel,
+                    avatar: resolvedAvatar,
                     path: resolvedPath,
                     url: location.origin + resolvedPath,
                     scanned: true,
@@ -461,46 +750,12 @@
                 };
             },
 
-            getInnertubeConfig() {
-                const ytcfg = window.ytcfg;
-                const apiKey = ytcfg?.get?.('INNERTUBE_API_KEY');
-                const context = ytcfg?.get?.('INNERTUBE_CONTEXT');
-                return {
-                    apiKey: typeof apiKey === 'string' ? apiKey : null,
-                    context: context && typeof context === 'object' ? context : null
-                };
-            },
-
-            async resolveChannelId(channel) {
-                if (channel.path.startsWith('/channel/')) return channel.path.split('/')[2];
-                const res = await fetch(channel.path, { credentials: 'same-origin' });
-                if (!res.ok) throw new Error(`No se pudo abrir ${channel.path} (HTTP ${res.status})`);
-                const html = await res.text();
-                const data = this.extractYtInitialData(html);
-                return (
-                    data?.metadata?.channelMetadataRenderer?.externalId ||
-                    /"externalId"\s*:\s*"(UC[a-zA-Z0-9_-]+)"/.exec(html)?.[1] ||
-                    null
-                );
-            },
-
             async unsubscribeChannel(channel) {
-                const { apiKey, context } = this.getInnertubeConfig();
-                const channelId = await this.resolveChannelId(channel);
-                if (!channelId) throw new Error('No se pudo localizar el ID del canal (UC...)');
-                if (!apiKey || !context) throw new Error('Faltan datos de sesión de YouTube (INNERTUBE_API_KEY/CONTEXT)');
-
-                const endpoint = `/youtubei/v1/subscription/unsubscribe?key=${encodeURIComponent(apiKey)}&prettyPrint=false`;
-                const res = await fetch(endpoint, {
-                    method: 'POST',
-                    credentials: 'same-origin',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ context, channelIds: [channelId] })
-                });
-                if (!res.ok) throw new Error(`Fallo al dar de baja (HTTP ${res.status})`);
-                const json = await res.json().catch(() => null);
-                if (!json) throw new Error('Respuesta no válida al dar de baja');
-                return true;
+                const domConfirmed = await tryDomUnsubscribe(channel);
+                if (domConfirmed) {
+                    return true;
+                }
+                throw new Error('No se pudo confirmar la baja');
             }
         }
     };
@@ -511,49 +766,6 @@
         if (!ad) throw new Error(`Adaptador no disponible: ${activeKey}`);
         return ad;
     };
-
-    async function diagnose() {
-        const ad = getAdapter();
-        const subs = ad.getSubscriptionsFromDom();
-        const cfg = ad.getInnertubeConfig();
-        const report = {
-            app: APP,
-            author: AUTHOR,
-            version: VERSION,
-            adapter: activeKey,
-            path: location.pathname,
-            domChannels: subs.length,
-            hasInnertubeKey: Boolean(cfg.apiKey),
-            hasInnertubeContext: Boolean(cfg.context),
-            sample: subs[0] ? await ad.checkChannelActivity(subs[0]) : null
-        };
-        console.log(`[${APP} · Diagnóstico]`, report);
-        return report;
-    }
-
-    function debugDomSample(limit = 5) {
-        const nodes = [...document.querySelectorAll('ytd-channel-renderer')].slice(0, limit);
-        const rows = nodes.map(el => ({
-            name: el.querySelector('#text.ytd-channel-name')?.textContent?.trim() || '',
-            rawHref: el.querySelector('a#main-link')?.getAttribute('href') || '',
-            extractedPath: extractChannelLinkFromRenderer(el)
-        }));
-        console.table(rows);
-        return rows;
-    }
-
-    async function inspectChannel(query) {
-        const q = String(query || '').toLowerCase().trim();
-        const match = state.channels.find(
-            c => c.name.toLowerCase().includes(q) || c.path.toLowerCase().includes(q)
-        );
-        if (!match) {
-            console.warn(`[${APP}] Canal no encontrado en la lista cargada:`, query);
-            return null;
-        }
-        console.log(`[${APP} · Inspección de canal]`, match);
-        return match;
-    }
 
     function recomputeInactive() {
         const limitMonths = getThresholdMonths();
@@ -574,7 +786,7 @@
         const inactiveList = state.channels.filter(c => c.inactive);
         state.selected = new Set(inactiveList.map(c => c.id));
         if (state.channels.some(c => c.scanned) && !state.scanning && !state.unfollowing) {
-            state.statusText = `Filtro actualizado (${formatPeriodLabel()}): ${inactiveList.length} canales inactivos.`;
+            state.statusText = `Mostrando canales sin actividad en ${formatPeriodLabel()}: ${inactiveList.length} encontrados.`;
         }
         render();
     }
@@ -584,8 +796,8 @@
         const ad = getAdapter();
         const list = ad.getSubscriptionsFromDom();
         if (!list.length) {
-            state.alertWarning = 'No hay canales cargados aquí. Ve a /feed/channels y haz scroll para cargar tu lista (si usas consola, vuelve a pegar el script allí).';
-            state.statusText = 'Sin canales cargados en la vista actual.';
+            state.alertWarning = 'No se encontraron canales en pantalla. Abre https://www.youtube.com/feed/channels y desplázate hacia abajo para cargar tus suscripciones.';
+            state.statusText = 'Sin canales cargados en esta vista.';
             render();
             return;
         }
@@ -596,22 +808,22 @@
         state.channels = list;
         state.selected.clear();
         state.progress = { current: 0, total: list.length };
-        state.statusText = `Analizando ${list.length} canales...`;
+        state.statusText = `Revisando ${list.length} canales...`;
         render();
 
         for (let i = 0; i < list.length; i++) {
             if (state.stopRequested) {
-                state.statusText = `Análisis detenido en ${i}/${list.length} canales.`;
+                state.statusText = `Revisión detenida (${i} de ${list.length} canales).`;
                 break;
             }
             try {
                 list[i] = await ad.checkChannelActivity(list[i]);
-            } catch (err) {
+            } catch {
                 list[i].scanned = true;
-                list[i].error = err?.message || 'Error de red';
+                list[i].error = 'No se pudo comprobar';
             }
             state.progress.current = i + 1;
-            state.statusText = `Analizando canales (${i + 1} de ${list.length})`;
+            state.statusText = `Revisando canales (${i + 1} de ${list.length})`;
             render();
             if (i < list.length - 1) await sleep(CONFIG.scanDelayMs);
         }
@@ -621,7 +833,7 @@
         state.selected = new Set(inactiveList.map(c => c.id));
         state.scanning = false;
         if (!state.stopRequested) {
-            state.statusText = `Análisis terminado: ${inactiveList.length} canales sin actividad en >= ${formatPeriodLabel()}.`;
+            state.statusText = `Revisión finalizada: ${inactiveList.length} canales sin actividad en ${formatPeriodLabel()}.`;
         }
         render();
     }
@@ -630,7 +842,7 @@
         if (state.scanning || state.unfollowing) return;
         const targets = state.channels.filter(c => state.selected.has(c.id) && !c.unsubscribed);
         if (!targets.length) {
-            state.alertWarning = 'Marca al menos un canal en la lista antes de dar de baja.';
+            state.alertWarning = 'Marca al menos un canal de la lista antes de dar de baja.';
             state.statusText = 'No hay canales seleccionados.';
             render();
             return;
@@ -646,21 +858,27 @@
 
         for (let i = 0; i < targets.length; i++) {
             if (state.stopRequested) {
-                state.statusText = `Proceso detenido. Dados de baja: ${okCount}/${targets.length}.`;
+                state.statusText = `Proceso detenido. Bajas realizadas: ${okCount} de ${targets.length}.`;
                 break;
             }
             const ch = targets[i];
-            state.statusText = `Dando de baja a "${ch.name}" (${i + 1} de ${targets.length})...`;
+            ch.unsubError = null;
+            state.statusText = `Dejando de seguir a "${ch.name}" (${i + 1} de ${targets.length})...`;
             render();
 
             try {
-                await ad.unsubscribeChannel(ch);
+                const confirmed = await ad.unsubscribeChannel(ch);
+                if (!confirmed) {
+                    throw new Error('No se pudo confirmar la baja');
+                }
                 ch.unsubscribed = true;
                 ch.inactive = false;
+                ch.unsubError = null;
                 state.selected.delete(ch.id);
                 okCount++;
             } catch (err) {
-                ch.error = err?.message || 'No se pudo dar de baja';
+                ch.unsubscribed = false;
+                ch.unsubError = err?.message || 'No se pudo confirmar la baja';
             }
 
             state.progress.current = i + 1;
@@ -669,7 +887,7 @@
             if (i < targets.length - 1 && !state.stopRequested) {
                 await sleep(CONFIG.unfollowDelayMs);
                 if ((i + 1) % CONFIG.pauseEvery === 0) {
-                    state.statusText = `Pausa de seguridad (${CONFIG.pauseDurationMs / 1000}s) para proteger tu cuenta...`;
+                    state.statusText = `Pausa breve (${CONFIG.pauseDurationMs / 1000}s) para mantener un ritmo seguro...`;
                     render();
                     await sleep(CONFIG.pauseDurationMs);
                 }
@@ -677,7 +895,7 @@
         }
 
         state.unfollowing = false;
-        if (!state.stopRequested) {
+        if (!state.stopRequested && !state.alertWarning) {
             state.statusText = `Listo: se completó la baja de ${okCount} de ${targets.length} canales seleccionados.`;
         }
         render();
@@ -721,8 +939,6 @@
     .alert-banner[hidden]{display:none}
     .alert-left{display:flex;align-items:center;gap:9px;min-width:0;flex:1}
     .alert-icon{width:22px;height:22px;border-radius:50%;background:rgba(251,191,36,.22);border:1px solid rgba(251,191,36,.6);color:#fcd34d;display:grid;place-items:center;font-weight:800;font-size:12px;flex-shrink:0}
-    .alert-action{background:#f59e0b;border-color:#f59e0b;color:#111827;padding:5px 10px;border-radius:8px;font-size:12px;font-weight:700;text-decoration:none;flex-shrink:0}
-    .alert-action:hover{background:#fbbf24;border-color:#fbbf24}
     .status-box{padding:10px 20px;background:#0e121a;border-bottom:1px solid #1e2433;display:flex;flex-direction:column;gap:8px}
     .status-top{display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:13px;color:#cbd5e1}
     .status-left{display:flex;align-items:center;gap:10px;min-width:0}
@@ -730,7 +946,7 @@
     @keyframes pulsoSpin{to{transform:rotate(360deg)}}
     .prog-track{height:6px;width:100%;background:#19202e;border-radius:999px;overflow:hidden}
     .prog-fill{height:100%;width:0%;background:linear-gradient(90deg,#ff2a4b,#ff7a59);border-radius:999px;transition:width .2s ease}
-    .list{padding:14px 20px;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(255px,1fr));gap:10px;flex:1;align-content:start}
+    .list{padding:14px 20px;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(265px,1fr));gap:10px;flex:1;align-content:start}
     .card{display:flex;flex-direction:column;justify-content:space-between;gap:10px;padding:11px 12px;border:1px solid #212838;border-radius:13px;background:#131822;min-width:0}
     .card:hover{border-color:#323c54}
     .card.done{opacity:.58;background:#10141c}
@@ -745,7 +961,7 @@
     .tag.ok{background:#12251d;color:#6ee7b7;border-color:rgba(52,211,153,.3)}
     .tag.err{background:#291619;color:#fca5a5;border-color:rgba(248,113,133,.32)}
     .tag.warn{background:#231f14;color:#fcd34d;border-color:rgba(251,191,36,.3)}
-    .meta{font-size:11.5px;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:145px}
+    .meta{font-size:11.5px;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:155px}
     .card a{color:#93c5fd;text-decoration:none;font-size:11.5px;font-weight:600;padding:4px 8px;border-radius:8px;border:1px solid #263046;background:#171d2a;flex-shrink:0}
     .card a:hover{background:#20283b;text-decoration:none}
     .empty{grid-column:1/-1;text-align:center;color:#94a3b8;padding:42px 18px;border:1px dashed #242b3c;border-radius:15px;background:#121620}
@@ -793,7 +1009,8 @@
 
     function render() {
         const busy = state.scanning || state.unfollowing;
-        const shownChannels = state.channels.filter(c => c.inactive || c.unsubscribed || c.error || (state.stopRequested && !c.scanned));
+        const hasCompletedScan = state.channels.some(c => c.scanned) && !state.scanning;
+        const shownChannels = state.channels.filter(c => c.inactive || c.unsubscribed || c.error || Boolean(c.unsubError) || (state.stopRequested && !c.scanned));
         const selectableIds = shownChannels.filter(c => !c.unsubscribed && c.scanned && c.inactive).map(c => c.id);
         const allChecked = selectableIds.length > 0 && selectableIds.every(id => state.selected.has(id));
 
@@ -882,7 +1099,7 @@
 
         const scanBtn = document.createElement('button');
         scanBtn.className = 'primary';
-        scanBtn.textContent = state.scanning ? 'Analizando...' : 'Analizar canales';
+        scanBtn.textContent = state.scanning ? 'Revisando...' : 'Analizar canales';
         scanBtn.disabled = busy;
         scanBtn.onclick = () => scanChannels();
 
@@ -926,19 +1143,6 @@
 
         alertLeft.append(alertIcon, alertMsg);
         alertBanner.append(alertLeft);
-
-        if (location.pathname !== '/feed/channels') {
-            const goChannelsLink = document.createElement('a');
-            goChannelsLink.className = 'alert-action';
-            goChannelsLink.href = 'https://www.youtube.com/feed/channels';
-            goChannelsLink.textContent = 'Ir a /feed/channels';
-            goChannelsLink.onclick = () => {
-                try {
-                    sessionStorage.setItem(AUTO_RUN_KEY, '1');
-                } catch { }
-            };
-            alertBanner.append(goChannelsLink);
-        }
 
         const statusBox = document.createElement('div');
         statusBox.className = 'status-box';
@@ -987,9 +1191,13 @@
             const empty = document.createElement('div');
             empty.className = 'empty';
             const emptyTitle = document.createElement('strong');
-            emptyTitle.textContent = 'Tu panel está listo';
+            emptyTitle.textContent = hasCompletedScan
+                ? 'No se encontraron canales inactivos'
+                : 'Panel de revisión listo';
             const emptyDesc = document.createElement('span');
-            emptyDesc.textContent = 'Abre /feed/channels, haz scroll si tienes muchos canales y pulsa "Analizar canales".';
+            emptyDesc.textContent = hasCompletedScan
+                ? `Todos los canales revisados (${state.channels.length}) tienen actividad reciente dentro de ${formatPeriodLabel()}.`
+                : 'Abre https://www.youtube.com/feed/channels, desplázate para cargar tu lista si es larga y pulsa "Analizar canales".';
             empty.append(emptyTitle, emptyDesc);
             list.append(empty);
         } else {
@@ -1029,18 +1237,20 @@
                 if (ch.unsubscribed) {
                     tag.className = 'tag ok';
                     tag.textContent = 'Dado de baja';
-                } else if (ch.error) {
+                } else if (ch.publishedText && typeof ch.monthsAgo === 'number') {
+                    tag.className = 'tag';
+                    const formattedTime = formatMonthsAndYears(ch.monthsAgo);
+                    tag.textContent = formattedTime;
+                    tag.title = formattedTime;
+                } else if (ch.noVideosConfirmed) {
+                    tag.className = 'tag';
+                    tag.textContent = 'Sin vídeos';
+                } else if (ch.error || ch.unsubError) {
                     tag.className = 'tag err';
                     tag.textContent = 'Revisar';
                 } else if (!ch.scanned) {
                     tag.className = 'tag warn';
                     tag.textContent = 'Pendiente';
-                } else if (ch.publishedText && typeof ch.monthsAgo === 'number') {
-                    tag.className = 'tag';
-                    tag.textContent = `${ch.monthsAgo} meses`;
-                } else if (ch.noVideosConfirmed) {
-                    tag.className = 'tag';
-                    tag.textContent = 'Sin vídeos';
                 } else {
                     tag.className = 'tag warn';
                     tag.textContent = 'Revisar';
@@ -1093,9 +1303,6 @@
         version: VERSION,
         show,
         hide,
-        diagnose,
-        debugDomSample,
-        inspectChannel,
         useAdapter(key) {
             if (!YT_ADAPTERS[key]) throw new Error(`Adaptador desconocido: ${key}`);
             activeKey = key;
@@ -1108,14 +1315,4 @@
     };
 
     render();
-
-    let shouldAutoRun = false;
-    try {
-        shouldAutoRun = sessionStorage.getItem(AUTO_RUN_KEY) === '1';
-        if (shouldAutoRun) sessionStorage.removeItem(AUTO_RUN_KEY);
-    } catch { }
-
-    if (location.pathname === '/feed/channels' && shouldAutoRun) {
-        setTimeout(() => scanChannels(), 600);
-    }
 })();
