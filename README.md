@@ -1,56 +1,71 @@
 <div align="center">
-
-<a href="https://github.com/YosyGIT/pulso-yt">
-  <img src="https://raw.githubusercontent.com/YosyGIT/pulso-yt/main//src/assets/pulso.svg" width="96" height="96" alt="Pulso Logo">
-</a>
-
-# Pulso
-
-### Audita y limpia suscripciones inactivas de YouTube desde tu navegador
-
-<p>
-  <img src="https://img.shields.io/badge/Versi%C3%B3n-v1.5.8-a32946?style=for-the-badge" alt="Versión v1.5.8">
-  <img src="https://img.shields.io/badge/JavaScript-ES2022-ff4d6d?style=for-the-badge&logo=javascript&logoColor=1a080d" alt="JavaScript">
-  <img src="https://img.shields.io/badge/Interfaz-Shadow%20DOM-2d0c14?style=for-the-badge" alt="Shadow DOM">
-  <img src="https://img.shields.io/badge/Autor-YosyGIT-181717?style=for-the-badge&logo=github&logoColor=white" alt="Autor YosyGIT">
-</p>
-
-<a href="#cómo-empezar">
-  <img src="https://img.shields.io/badge/%E2%96%B6%20Empezar%20en%204%20pasos-ff4d6d?style=for-the-badge" alt="Empezar en 4 pasos">
-</a>
-<a href="./CHANGELOG.md">
-  <img src="https://img.shields.io/badge/Historial-CHANGELOG.md-2d0c14?style=for-the-badge" alt="Changelog">
-</a>
-
+  <img src="./src/assets/pulso.svg" alt="Pulso logo" width="88" />
+  <h1>Pulso</h1>
+  <p><strong>Auditoría y limpieza rápida de suscripciones inactivas en YouTube</strong></p>
+  <p>Creado por <strong>YosyGIT</strong> · Versión actual: <code>v1.5.24</code></p>
+  <p>
+    <a href="./dist/pulso.v1.5.24.js">
+      <img src="https://img.shields.io/badge/Ir_al_Script-v1.5.24-10b981?style=for-the-badge" alt="Ir al Script v1.5.24" />
+    </a>
+    <a href="./CHANGELOG.md">
+      <img src="https://img.shields.io/badge/Ver_Changelog-v1.5.24-ff2a4b?style=for-the-badge" alt="Ver Changelog" />
+    </a>
+  </p>
 </div>
 
 ---
 
-## ¿Qué hace Pulso?
+## ¿Qué es Pulso?
 
-**Pulso** es una herramienta en JavaScript que se ejecuta en la consola del navegador sobre **`https://www.youtube.com/feed/channels`** para ayudarte a detectar canales sin actividad reciente, revisar resultados y dar de baja de forma gradual y controlada.
+**Pulso** es un script ligero que se ejecuta directamente desde la consola del navegador en YouTube para detectar qué canales de tu lista de suscripciones llevan meses o años sin subir vídeos y darlos de baja en lote con confirmación real en la interfaz.
 
-| Característica | Qué aporta |
-| :--- | :--- |
-| **Filtro por tiempo** | Define un umbral en **meses** o **años** y recalcula al instante qué canales quedan marcados. |
-| **Lectura de actividad** | Consulta `ytInitialData`, localiza vídeos recientes e interpreta fechas relativas (incluyendo formatos cortos como `hace 2 d`). |
-| **Baja con pausas** | Permite seleccionar o desmarcar canales, detener el proceso en cualquier momento y aplicar pausas entre bajas. |
-| **Panel aislado** | Se monta en un **Shadow DOM** para no interferir con los estilos de YouTube. |
+- **Sin instalaciones ni extensiones:** funciona pegando el script en las DevTools de tu navegador.
+- **100 % local en tu sesión:** no envía tus datos a servidores externos.
+- **Confirmación real:** interactúa directamente con la interfaz de YouTube para evitar falsos positivos.
 
 ---
 
-## Cómo empezar
+## Manual de uso rápido
 
-1. **Abre tu lista de suscripciones:** Inicia sesión en YouTube y ve a **`https://www.youtube.com/feed/channels`**.
-2. **Carga los canales:** Haz *scroll* hacia abajo para que YouTube cargue los canales y avatares en pantalla.
-3. **Pega el script:** Abre las **DevTools** (`F12` → pestaña **Console**), pega `dist/pulso.v1.5.8.js` y pulsa **Enter**.
-4. **Analiza y decide:** Elige **meses** o **años**, pulsa **Analizar canales**, revisa los resultados y da de baja solo a los que quieras.
+1. **Abre tu lista de suscripciones:** entra en [`https://www.youtube.com/feed/channels`](https://www.youtube.com/feed/channels) con tu sesión iniciada.
+2. **Carga todos tus canales:** haz scroll hasta abajo en la página para que YouTube cargue todas tus suscripciones en pantalla.
+3. **Abre la consola del navegador:** pulsa `F12` (o `Ctrl + Shift + J` en Windows/Linux, `Cmd + Option + J` en Mac) y ve a la pestaña **Consola**.
+4. **Ejecuta Pulso:** abre [`dist/pulso.v1.5.24.js`](./dist/pulso.v1.5.24.js), copia su contenido, pégalo en la consola y pulsa `Enter`.
+
+   <a href="./dist/pulso.v1.5.24.js">
+     <img src="https://img.shields.io/badge/Abrir_script-dist%2Fpulso.v1.5.24.js-10b981?style=for-the-badge" alt="Abrir script dist/pulso.v1.5.24.js" />
+   </a>
+
+5. **Configura y analiza:** elige el tiempo mínimo de inactividad (en **meses** o **años**) y pulsa **Analizar canales**.
+6. **Limpia tu lista:** revisa los canales detectados, desmarca los que quieras conservar y pulsa **Dar de baja**.
+
+> **Nota:** Si es la primera vez que pegas código en la consola de Chrome/Edge, el navegador te pedirá escribir `allow pasting` (o `permitir pegar`) antes de dejar pegar el script.
+
+---
+
+## Últimas novedades añadidas (`v1.5.24`)
+
+- **Baja real confirmada en la interfaz (`v1.5.24`):** simulación completa de eventos de puntero y ratón (`pointerdown`, `mousedown`, `pointerup`, `mouseup`, `click`) sobre el botón exacto dentro del diálogo de confirmación de YouTube.
+- **Localización precisa del canal en el DOM (`v1.5.20`):** emparejamiento robusto por ruta normalizada y nombre del canal para evitar desajustes cuando YouTube usa URLs canónicas.
+- **Selector flexible de inactividad (`v1.5.0`):** permite filtrar tanto por **meses** como por **años** con recálculo instantáneo sobre los resultados ya escaneados.
+- **Identificación visual mejorada (`v1.5.2`):** carga de avatares de cada canal con respaldo automático a inicial si falla la imagen.
+
+<p>
+  <a href="./CHANGELOG.md">
+    <img src="https://img.shields.io/badge/Historial_completo-CHANGELOG.md-1e2535?style=for-the-badge" alt="Ir a Changelog completo" />
+  </a>
+</p>
+
+---
+
+## Estructura del proyecto
 
 ```text
-  [1] [https://www.youtube.com/feed/channels](https://www.youtube.com/feed/channels)  (hacer scroll)
-                          │
-                          ▼
-  [2] Pegar dist/pulso.v1.5.8.js en Console (F12)
-                          │
-                          ▼
-  [3] Configurar meses/años ──► [4] Analizar ──► Revisar y dar de baja
+pulso-yt/
+├── dist/
+│   └── pulso.v1.5.24.js    # Script listo para ejecutar en consola
+├── src/
+│   └── assets/
+│       └── pulso.svg       # Logotipo vectorial del proyecto
+├── CHANGELOG.md            # Historial detallado de versiones
+└── README.md               # Documentación y guía de uso
