@@ -1,43 +1,56 @@
+<div align="center">
+
+<a href="https://github.com/YosyGIT/pulso-yt">
+  <img src="https://raw.githubusercontent.com/YosyGIT/pulso-yt/main/pulso.svg" width="96" height="96" alt="Pulso Logo">
+</a>
+
 # Pulso
 
-Herramienta en JavaScript para auditar suscripciones de YouTube y detectar canales inactivos o sin actividad reciente directamente desde el navegador, con selección y baja controlada.
+### Audita y limpia suscripciones inactivas de YouTube desde tu navegador
 
-**Autor:** YosyGIT
+<p>
+  <img src="https://img.shields.io/badge/Versi%C3%B3n-v1.5.8-a32946?style=for-the-badge" alt="Versión v1.5.8">
+  <img src="https://img.shields.io/badge/JavaScript-ES2022-ff4d6d?style=for-the-badge&logo=javascript&logoColor=1a080d" alt="JavaScript">
+  <img src="https://img.shields.io/badge/Interfaz-Shadow%20DOM-2d0c14?style=for-the-badge" alt="Shadow DOM">
+  <img src="https://img.shields.io/badge/Autor-YosyGIT-181717?style=for-the-badge&logo=github&logoColor=white" alt="Autor YosyGIT">
+</p>
 
----
+<a href="#cómo-empezar">
+  <img src="https://img.shields.io/badge/%E2%96%B6%20Empezar%20en%204%20pasos-ff4d6d?style=for-the-badge" alt="Empezar en 4 pasos">
+</a>
+<a href="./CHANGELOG.md">
+  <img src="https://img.shields.io/badge/Historial-CHANGELOG.md-2d0c14?style=for-the-badge" alt="Changelog">
+</a>
 
-## Requisitos y uso
-
-1. Inicia sesión en **YouTube** y abre `https://www.youtube.com/feed/channels`.
-2. Haz *scroll* hacia abajo para cargar en el DOM la lista de suscripciones (y facilitar la carga de avatares).
-3. Abre las **DevTools** del navegador (`F12` o `Ctrl+Shift+I` / `Cmd+Option+I`) y ve a la pestaña **Console**.
-4. Pega el contenido del script (por ejemplo, `dist/pulso.v1.5.6.js`) y pulsa **Enter**.
-5. Abre el panel flotante **Pulso** (o pulsa la pestaña acoplada en la esquina inferior derecha), configura el periodo en **meses** o **años** y pulsa **Analizar canales**.
-
----
-
-## Características principales
-
-* **Filtro por periodo configurable:** Permite indicar un valor numérico y elegir entre **meses** o **años** (convertido internamente a meses para evaluar la antigüedad del último vídeo).
-* **Detección de actividad en canales:** Consulta las páginas de canal/vídeos, extrae `ytInitialData`, interpreta fechas relativas (incluyendo formatos cortos como `hace 2 d`) y distingue entre canales inactivos, canales que requieren revisión y canales pendientes si se detiene el escaneo.
-* **Normalización de rutas de canal:** Adapta rutas sin `@` hacia `/@handle` cuando corresponde, con respaldo a rutas alternativas y detección de canales `404`.
-* **Control de escaneo y baja:** Permite detener el proceso en cualquier momento, marcar/desmarcar canales y dar de baja de forma progresiva con pausas de seguridad.
-* **Interfaz aislada en Shadow DOM:** Evita choques de estilos con la interfaz de YouTube e incluye modo minimizado/expandido.
+</div>
 
 ---
 
-## API en `window.__PULSO__`
+## ¿Qué hace Pulso?
 
-Desde la consola puedes ejecutar utilidades básicas de inspección y control:
+**Pulso** es una herramienta en JavaScript que se ejecuta en la consola del navegador sobre **`https://www.youtube.com/feed/channels`** para ayudarte a detectar canales sin actividad reciente, revisar resultados y dar de baja de forma gradual y controlada.
 
-* `window.__PULSO__.show()` / `window.__PULSO__.hide()` — Muestra u oculta el panel.
-* `window.__PULSO__.diagnose()` — Imprime un informe de diagnóstico del entorno, adaptador y muestra del primer canal.
-* `window.__PULSO__.inspectChannel("texto")` — Busca un canal en el escaneo actual por nombre o ruta y muestra su estado en consola.
-* `window.__PULSO__.useAdapter(key)` / `window.__PULSO__.registerAdapter(key, obj)` — Gestiona adaptadores registrados.
+| Característica | Qué aporta |
+| :--- | :--- |
+| **Filtro por tiempo** | Define un umbral en **meses** o **años** y recalcula al instante qué canales quedan marcados. |
+| **Lectura de actividad** | Consulta `ytInitialData`, localiza vídeos recientes e interpreta fechas relativas (incluyendo formatos cortos como `hace 2 d`). |
+| **Baja con pausas** | Permite seleccionar o desmarcar canales, detener el proceso en cualquier momento y aplicar pausas entre bajas. |
+| **Panel aislado** | Se monta en un **Shadow DOM** para no interferir con los estilos de YouTube. |
 
 ---
 
-## Notas y limitaciones
+## Cómo empezar
 
-* Al depender de la estructura web de YouTube (`ytInitialData` y endpoints internos de la sesión web), cambios en el marcado o en los textos de fecha de YouTube pueden requerir ajustes en el adaptador.
-* Haz *scroll* completo en `/feed/channels` antes de analizar si quieres incluir todas tus suscripciones cargadas.
+1. **Abre tu lista de suscripciones:** Inicia sesión en YouTube y ve a **`https://www.youtube.com/feed/channels`**.
+2. **Carga los canales:** Haz *scroll* hacia abajo para que YouTube cargue los canales y avatares en pantalla.
+3. **Pega el script:** Abre las **DevTools** (`F12` → pestaña **Console**), pega `dist/pulso.v1.5.8.js` y pulsa **Enter**.
+4. **Analiza y decide:** Elige **meses** o **años**, pulsa **Analizar canales**, revisa los resultados y da de baja solo a los que quieras.
+
+```text
+  [1] [https://www.youtube.com/feed/channels](https://www.youtube.com/feed/channels)  (hacer scroll)
+                          │
+                          ▼
+  [2] Pegar dist/pulso.v1.5.8.js en Console (F12)
+                          │
+                          ▼
+  [3] Configurar meses/años ──► [4] Analizar ──► Revisar y dar de baja
