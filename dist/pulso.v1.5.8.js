@@ -1,4 +1,4 @@
-/* Pulso v1.5.6 — Creado por YosyGIT
+/* Pulso v1.5.8 — Creado por YosyGIT
    Auditoría y limpieza de suscripciones inactivas en YouTube.
    Pegar en la consola estando en https://www.youtube.com/feed/channels (con sesión iniciada). */
 (() => {
@@ -6,8 +6,9 @@
 
     const APP = 'Pulso';
     const AUTHOR = 'YosyGIT';
-    const VERSION = '1.5.6';
+    const VERSION = '1.5.8';
     const SVG_NS = 'http://www.w3.org/2000/svg';
+    const AUTO_RUN_KEY = 'pulso_yt_autorun_v1';
 
     if (location.hostname !== 'www.youtube.com') {
         alert('Abre https://www.youtube.com/feed/channels con tu sesión iniciada y pega el script allí.');
@@ -24,7 +25,7 @@
         unfollowDelayMs: 1800,
         pauseEvery: 10,
         pauseDurationMs: 8000,
-        startMinimized: true
+        startMinimized: false
     };
 
     const state = {
@@ -62,26 +63,21 @@
             const url = new URL(href, location.origin);
             if (url.origin !== location.origin) return null;
             const cleanPath = url.pathname.replace(/\/+$/, '') || '/';
-            if (/^\/(@[a-zA-Z0-9._-]+|channel\/[a-zA-Z0-9_-]+|c\/[a-zA-Z0-9._-]+|user\/[a-zA-Z0-9._-]+)$/.test(cleanPath)) {
+            if (/^\/(@[^/?#]+|channel\/UC[a-zA-Z0-9_-]+|c\/[^/?#]+|user\/[^/?#]+)$/.test(cleanPath)) {
                 return cleanPath;
             }
-            const singleSlug = cleanPath.match(/^\/([a-zA-Z0-9._-]+)$/);
-            if (singleSlug) {
-                const slug = singleSlug[1];
-                if (!['feed', 'watch', 'shorts', 'results', 'hashtag', 'gaming', 'podcasts', 'live', 'playlist', 'redirect'].includes(slug.toLowerCase())) {
-                    return `/@${slug}`;
-                }
+            if (/^\/[a-zA-Z0-9._-]+$/.test(cleanPath)) {
+                const slug = cleanPath.slice(1).toLowerCase();
+                const reserved = new Set([
+                    'feed', 'watch', 'shorts', 'results', 'hashtag', 'gaming',
+                    'podcasts', 'live', 'playlist', 'redirect', 'channel', 'c', 'user', 'about'
+                ]);
+                if (!reserved.has(slug)) return cleanPath;
             }
         } catch {
             return null;
         }
         return null;
-    }
-
-    function buildHandleFallbackPath(channelPath) {
-        if (typeof channelPath !== 'string') return null;
-        const m = channelPath.match(/^\/@([a-zA-Z0-9._-]+)$/);
-        return m ? `/${m[1]}` : null;
     }
 
     function sanitizeAvatarUrl(src) {
@@ -104,6 +100,7 @@
             .toLowerCase()
             .normalize('NFD')
             .replace(/[\u0300-\u036f]/g, '')
+            .replace(/\s+/g, ' ')
             .trim();
 
         if (!clean) return null;
@@ -111,7 +108,9 @@
             return 0;
         }
 
-        const relMatch = clean.match(/(?:hace\s*)?(\d+(?:[.,]\d+)?)\s*(anos?|ano|years?|yr|yrs|meses?|mes|months?|mo|semanas?|sem|weeks?|wk|wks|dias?|dia|days?|d|horas?|hora|hours?|h|minutos?|minuto|minutes?|min|segundos?|segundo|seconds?|s)\b/);
+        const relMatch = clean.match(
+            /(?:hace\s*)?(\d+(?:[.,]\d+)?)\s*(anos?|ano|years?|yr|yrs|meses?|mes|months?|mo|semanas?|sem|weeks?|wk|wks|dias?|dia|days?|d|horas?|hora|hours?|h|minutos?|minuto|minutes?|min|segundos?|segundo|seconds?|s)(?:\s+(?:atras|ago))?\b/
+        );
         if (relMatch) {
             const n = Math.floor(Number(relMatch[1].replace(',', '.')));
             const safeN = Number.isFinite(n) && n >= 0 ? n : 0;
@@ -125,22 +124,11 @@
             }
         }
 
-        const numMatch = clean.match(/(\d+(?:[.,]\d+)?)/);
-        const n = numMatch ? Math.floor(Number(numMatch[1].replace(',', '.'))) : 1;
-        const safeN = Number.isFinite(n) && n >= 0 ? n : 1;
-
-        if (/\b(ano|anos|year|years)\b/.test(clean)) return safeN * 12;
-        if (/\b(mes|meses|month|months)\b/.test(clean)) return safeN;
-        if (/\b(semana|semanas|week|weeks)\b/.test(clean)) return Math.floor(safeN / 4);
-        if (/\b(dia|dias|day|days|hora|horas|hour|hours|minuto|minutos|minute|minutes|segundo|segundos|second|seconds)\b/.test(clean)) {
-            return 0;
-        }
-
         return null;
     }
 
     function collectStrings(node, out = [], depth = 0) {
-        if (!node || depth > 8) return out;
+        if (!node || depth > 9) return out;
         if (typeof node === 'string') {
             const s = node.trim();
             if (s) out.push(s);
@@ -168,14 +156,14 @@
     function extractPublishedTextFromVideoNode(vid) {
         if (!vid || typeof vid !== 'object') return null;
 
-        const directCandidates = [
+        const prioritySources = [
             vid.publishedTimeText,
             vid.upcomingEventData?.upcomingText,
             vid.metadata?.videoMetadataViewModel?.timeText,
             vid.contentMetadataViewModel?.metadataRows
         ];
 
-        for (const src of directCandidates) {
+        for (const src of prioritySources) {
             const strings = collectStrings(src);
             for (const str of strings) {
                 if (parseRelativeMonths(str) !== null) return str;
@@ -184,9 +172,7 @@
 
         const allStrings = collectStrings(vid, [], 0);
         for (const str of allStrings) {
-            if (/(?:hace\s*\d+|\d+\s*(?:d|dias?|h|horas?|sem|semanas?|mes|meses|ano|anos|years?|months?|weeks?|days?)\b)/i.test(str)) {
-                if (parseRelativeMonths(str) !== null) return str;
-            }
+            if (parseRelativeMonths(str) !== null) return str;
         }
 
         return null;
@@ -197,7 +183,7 @@
         const seen = new Set();
 
         function walk(node, depth = 0) {
-            if (!node || typeof node !== 'object' || depth > 22 || seen.has(node)) return;
+            if (!node || typeof node !== 'object' || depth > 24 || seen.has(node)) return;
             seen.add(node);
 
             if (Array.isArray(node)) {
@@ -267,11 +253,26 @@
         return null;
     }
 
+    function extractChannelLinkFromRenderer(el) {
+        const selectors = [
+            'a#main-link[href]',
+            'a#channel-info[href]',
+            'a.channel-link[href]',
+            'a[href^="/@"]',
+            'a[href^="/channel/"]'
+        ];
+        for (const sel of selectors) {
+            const a = el.querySelector(sel);
+            const p = sanitizePath(a?.getAttribute('href'));
+            if (p) return p;
+        }
+        return null;
+    }
+
     function findLiveAvatarForPath(targetPath) {
         const nodes = document.querySelectorAll('ytd-channel-renderer');
         for (const el of nodes) {
-            const link = el.querySelector('a#main-link');
-            const path = sanitizePath(link?.getAttribute('href'));
+            const path = extractChannelLinkFromRenderer(el);
             if (path === targetPath) {
                 const av = extractAvatarFromRenderer(el);
                 if (av) return av;
@@ -285,16 +286,15 @@
             meta: {
                 id: 'v1_web',
                 author: AUTHOR,
-                description: 'DOM /feed/channels + ytInitialData en /videos (con búsqueda profunda y normalización de fechas) + subscription/unsubscribe'
+                description: 'DOM /feed/channels (ruta exacta sin reescritura de @) + ytInitialData en /videos + subscription/unsubscribe'
             },
 
             getSubscriptionsFromDom() {
                 const nodes = document.querySelectorAll('ytd-channel-renderer');
                 const map = new Map();
                 for (const el of nodes) {
-                    const link = el.querySelector('a#main-link');
                     const nameEl = el.querySelector('#text.ytd-channel-name');
-                    const path = sanitizePath(link?.getAttribute('href'));
+                    const path = extractChannelLinkFromRenderer(el);
                     const name = nameEl?.textContent?.trim() || '';
                     const avatar = extractAvatarFromRenderer(el);
 
@@ -387,42 +387,35 @@
 
             async checkChannelActivity(channel) {
                 const liveAvatar = channel.avatar || findLiveAvatarForPath(channel.path);
-                let workingPath = channel.path;
+                const workingPath = channel.path;
                 const baseChannel = liveAvatar ? { ...channel, avatar: liveAvatar, url: location.origin + workingPath } : channel;
 
                 let res = await fetch(`${workingPath}/videos`, { credentials: 'same-origin' });
-
-                if (res.status === 404) {
-                    const altPath = buildHandleFallbackPath(workingPath);
-                    if (altPath) {
-                        const altRes = await fetch(`${altPath}/videos`, { credentials: 'same-origin' });
-                        if (altRes.ok) {
-                            workingPath = altPath;
-                            res = altRes;
-                        }
-                    }
-                }
 
                 if (res.status === 404) {
                     const fallbackRes = await fetch(workingPath, { credentials: 'same-origin' });
                     if (fallbackRes.ok) {
                         const fallbackHtml = await fallbackRes.text();
                         const fallbackData = this.extractYtInitialData(fallbackHtml);
+                        const canonicalUrl = fallbackData?.metadata?.channelMetadataRenderer?.vanityChannelUrl || fallbackData?.metadata?.channelMetadataRenderer?.channelUrl;
+                        const resolvedCanonicalPath = sanitizePath(canonicalUrl);
+                        const targetPath = resolvedCanonicalPath || workingPath;
+
                         const tabs = fallbackData?.contents?.twoColumnBrowseResultsRenderer?.tabs;
                         const videosTabObj = Array.isArray(tabs)
                             ? tabs.find(t => /videos|vídeos/i.test(t?.tabRenderer?.title || '') || t?.tabRenderer?.endpoint?.commandMetadata?.webCommandMetadata?.url?.endsWith('/videos'))
                             : null;
                         const videosUrl = videosTabObj?.tabRenderer?.endpoint?.commandMetadata?.webCommandMetadata?.url;
                         if (videosUrl) {
-                            const cleanVideosPath = sanitizePath(videosUrl.replace(/\/videos$/, '')) || workingPath;
+                            const cleanVideosPath = sanitizePath(videosUrl.replace(/\/videos$/, '')) || targetPath;
                             res = await fetch(`${cleanVideosPath}/videos`, { credentials: 'same-origin' });
                         } else if (fallbackData) {
                             const parsedFallback = this.parseLatestVideo(fallbackData);
                             if (parsedFallback.schemaOk !== false) {
                                 return {
                                     ...baseChannel,
-                                    path: workingPath,
-                                    url: location.origin + workingPath,
+                                    path: targetPath,
+                                    url: location.origin + targetPath,
                                     scanned: true,
                                     hasVideos: parsedFallback.hasVideos,
                                     noVideosConfirmed: parsedFallback.noVideosConfirmed,
@@ -433,29 +426,32 @@
                             }
                         }
                     } else if (fallbackRes.status === 404) {
-                        return { ...baseChannel, path: workingPath, url: location.origin + workingPath, scanned: true, error: 'Canal no disponible (404)' };
+                        return { ...baseChannel, scanned: true, error: 'Canal no disponible (404)' };
                     }
                 }
 
                 if (!res.ok) {
-                    return { ...baseChannel, path: workingPath, url: location.origin + workingPath, scanned: true, error: `HTTP ${res.status}` };
+                    return { ...baseChannel, scanned: true, error: `HTTP ${res.status}` };
                 }
 
                 const html = await res.text();
                 const data = this.extractYtInitialData(html);
                 if (!data) {
-                    return { ...baseChannel, path: workingPath, url: location.origin + workingPath, scanned: true, error: 'No se pudo leer ytInitialData' };
+                    return { ...baseChannel, scanned: true, error: 'No se pudo leer ytInitialData' };
                 }
+
+                const canonicalUrl = data?.metadata?.channelMetadataRenderer?.vanityChannelUrl || data?.metadata?.channelMetadataRenderer?.channelUrl;
+                const resolvedPath = sanitizePath(canonicalUrl) || workingPath;
 
                 const parsed = this.parseLatestVideo(data);
                 if (parsed.schemaOk === false) {
-                    return { ...baseChannel, path: workingPath, url: location.origin + workingPath, scanned: true, error: parsed.error };
+                    return { ...baseChannel, path: resolvedPath, url: location.origin + resolvedPath, scanned: true, error: parsed.error };
                 }
 
                 return {
                     ...baseChannel,
-                    path: workingPath,
-                    url: location.origin + workingPath,
+                    path: resolvedPath,
+                    url: location.origin + resolvedPath,
                     scanned: true,
                     hasVideos: parsed.hasVideos,
                     noVideosConfirmed: parsed.noVideosConfirmed,
@@ -535,6 +531,17 @@
         return report;
     }
 
+    function debugDomSample(limit = 5) {
+        const nodes = [...document.querySelectorAll('ytd-channel-renderer')].slice(0, limit);
+        const rows = nodes.map(el => ({
+            name: el.querySelector('#text.ytd-channel-name')?.textContent?.trim() || '',
+            rawHref: el.querySelector('a#main-link')?.getAttribute('href') || '',
+            extractedPath: extractChannelLinkFromRenderer(el)
+        }));
+        console.table(rows);
+        return rows;
+    }
+
     async function inspectChannel(query) {
         const q = String(query || '').toLowerCase().trim();
         const match = state.channels.find(
@@ -577,7 +584,7 @@
         const ad = getAdapter();
         const list = ad.getSubscriptionsFromDom();
         if (!list.length) {
-            state.alertWarning = '¡Atención! No hay canales cargados en pantalla. Entra en /feed/channels y haz scroll hacia abajo para cargar tu lista.';
+            state.alertWarning = 'No hay canales cargados aquí. Ve a /feed/channels y haz scroll para cargar tu lista (si usas consola, vuelve a pegar el script allí).';
             state.statusText = 'Sin canales cargados en la vista actual.';
             render();
             return;
@@ -925,6 +932,11 @@
             goChannelsLink.className = 'alert-action';
             goChannelsLink.href = 'https://www.youtube.com/feed/channels';
             goChannelsLink.textContent = 'Ir a /feed/channels';
+            goChannelsLink.onclick = () => {
+                try {
+                    sessionStorage.setItem(AUTO_RUN_KEY, '1');
+                } catch { }
+            };
             alertBanner.append(goChannelsLink);
         }
 
@@ -1082,6 +1094,7 @@
         show,
         hide,
         diagnose,
+        debugDomSample,
         inspectChannel,
         useAdapter(key) {
             if (!YT_ADAPTERS[key]) throw new Error(`Adaptador desconocido: ${key}`);
@@ -1095,4 +1108,14 @@
     };
 
     render();
+
+    let shouldAutoRun = false;
+    try {
+        shouldAutoRun = sessionStorage.getItem(AUTO_RUN_KEY) === '1';
+        if (shouldAutoRun) sessionStorage.removeItem(AUTO_RUN_KEY);
+    } catch { }
+
+    if (location.pathname === '/feed/channels' && shouldAutoRun) {
+        setTimeout(() => scanChannels(), 600);
+    }
 })();
