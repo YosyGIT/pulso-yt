@@ -1,4 +1,4 @@
-/* Pulso v1.5.27 — Creado por YosyGIT
+/* Pulso v1.5.35 — Creado por YosyGIT
    Auditoría y limpieza de suscripciones inactivas en YouTube.
    Pegar en la consola estando en https://www.youtube.com/feed/channels (con sesión iniciada). */
 (() => {
@@ -6,7 +6,7 @@
 
     const APP = 'Pulso';
     const AUTHOR = 'YosyGIT';
-    const VERSION = '1.5.27';
+    const VERSION = '1.5.35';
     const SVG_NS = 'http://www.w3.org/2000/svg';
 
     if (location.hostname !== 'www.youtube.com') {
@@ -16,11 +16,37 @@
 
     document.getElementById('pulso-yt-host')?.remove();
 
+    const SPEED_PROFILES = {
+        slow: {
+            key: 'slow',
+            label: 'Lenta (1 a la vez)',
+            concurrency: 1,
+            delayMs: 360,
+            riskText: 'Riesgo bajo: va de 1 en 1 y reduce al máximo las redirecciones temporales por rate limit (302 google.com/sorry).'
+        },
+        fast: {
+            key: 'fast',
+            label: 'Rápida (2 en paralelo)',
+            concurrency: 2,
+            delayMs: 240,
+            riskText: 'Riesgo moderado: acelera el escaneo con 2 peticiones en paralelo; si ves cortes por rate limit, baja a Lenta.'
+        },
+        very_fast: {
+            key: 'very_fast',
+            label: 'Muy rápida (3 en paralelo)',
+            concurrency: 3,
+            delayMs: 180,
+            riskText: 'Más rápida, pero más arriesgada: más peticiones seguidas aumentan el riesgo de rate limit temporal (302 google.com/sorry bloqueado por CORS) y canales por revisar.'
+        }
+    };
+
     const CONFIG = {
         activeAdapter: 'v1_web',
         defaultValue: 12,
         defaultUnit: 'months', // 'months' | 'years'
-        scanDelayMs: 550,
+        defaultSort: 'inactivity_desc', // 'inactivity_desc' | 'inactivity_asc' | 'alpha_asc' | 'alpha_desc'
+        defaultSpeed: 'fast', // 'slow' | 'fast' | 'very_fast'
+        sorryCooldownMs: 6000,
         unfollowDelayMs: 2000,
         pauseEvery: 10,
         pauseDurationMs: 8000,
@@ -30,18 +56,25 @@
     const state = {
         periodValue: CONFIG.defaultValue,
         periodUnit: CONFIG.defaultUnit,
+        speedProfile: CONFIG.defaultSpeed,
+        searchQuery: '',
+        sortBy: CONFIG.defaultSort,
         scanning: false,
         unfollowing: false,
         stopRequested: false,
         minimized: CONFIG.startMinimized,
         channels: [],
         selected: new Set(),
-        statusText: 'Elige a partir de cuánto tiempo sin subir vídeos quieres revisar y pulsa "Analizar canales".',
+        statusText: 'Elige velocidad, tiempo de inactividad y pulsa "Analizar canales".',
         alertWarning: null,
         progress: { current: 0, total: 0 }
     };
 
     const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+    function getActiveSpeedProfile() {
+        return SPEED_PROFILES[state.speedProfile] || SPEED_PROFILES[CONFIG.defaultSpeed] || SPEED_PROFILES.fast;
+    }
 
     function getThresholdMonths() {
         const val = Math.max(1, Math.min(120, Number(state.periodValue) || CONFIG.defaultValue));
@@ -158,7 +191,47 @@
         return null;
     }
 
-    function collectStrings(node, out = [], depth = 0, maxDepth = 18) {
+    function findFirstRelativeMatchInNode(node, depth = 0, maxDepth = 24) {
+        if (!node || depth > maxDepth) return null;
+        if (typeof node === 'string') {
+            const s = node.trim();
+            return s && parseRelativeMonths(s) !== null ? s : null;
+        }
+        if (Array.isArray(node)) {
+            for (const item of node) {
+                const hit = findFirstRelativeMatchInNode(item, depth + 1, maxDepth);
+                if (hit) return hit;
+            }
+            return null;
+        }
+        if (typeof node === 'object') {
+            if (typeof node.content === 'string') {
+                const c = node.content.trim();
+                if (c && parseRelativeMonths(c) !== null) return c;
+            }
+            if (typeof node.accessibilityLabel === 'string') {
+                const a = node.accessibilityLabel.trim();
+                if (a && parseRelativeMonths(a) !== null) return a;
+            }
+            if (typeof node.simpleText === 'string') {
+                const st = node.simpleText.trim();
+                if (st && parseRelativeMonths(st) !== null) return st;
+            }
+            if (Array.isArray(node.runs)) {
+                const joined = node.runs.map(r => r?.text || '').join('').trim();
+                if (joined && parseRelativeMonths(joined) !== null) return joined;
+            }
+            for (const val of Object.values(node)) {
+                if (val && typeof val === 'object') {
+                    const hit = findFirstRelativeMatchInNode(val, depth + 1, maxDepth);
+                    if (hit) return hit;
+                }
+            }
+        }
+        return null;
+    }
+
+    function collectStrings(node, out = [], depth = 0, maxDepth = 14) {
         if (!node || depth > maxDepth) return out;
         if (typeof node === 'string') {
             const s = node.trim();
@@ -193,26 +266,19 @@
         if (!vid || typeof vid !== 'object' || isPlaylistNode(vid)) return null;
 
         const prioritySources = [
-            vid.publishedTimeText,
-            vid.upcomingEventData?.upcomingText,
-            vid.metadata?.videoMetadataViewModel?.timeText,
             vid.metadata?.lockupMetadataViewModel?.metadata?.contentMetadataViewModel?.metadataRows,
-            vid.contentMetadataViewModel?.metadataRows
+            vid.contentMetadataViewModel?.metadataRows,
+            vid.metadata?.videoMetadataViewModel?.timeText,
+            vid.publishedTimeText,
+            vid.upcomingEventData?.upcomingText
         ];
 
         for (const src of prioritySources) {
-            const strings = collectStrings(src, [], 0, 14);
-            for (const str of strings) {
-                if (parseRelativeMonths(str) !== null) return str;
-            }
+            const hit = findFirstRelativeMatchInNode(src, 0, 18);
+            if (hit) return hit;
         }
 
-        const allStrings = collectStrings(vid, [], 0, 18);
-        for (const str of allStrings) {
-            if (parseRelativeMonths(str) !== null) return str;
-        }
-
-        return null;
+        return findFirstRelativeMatchInNode(vid, 0, 24);
     }
 
     function extractPublishedTextFromHtml(html) {
@@ -230,9 +296,24 @@
         return null;
     }
 
-    function findVideoNodesDeep(root) {
+    function findVideoNodesOrdered(root) {
         const found = [];
         const seen = new Set();
+
+        function pushCandidate(cand) {
+            if (!cand || typeof cand !== 'object' || seen.has(cand) || isPlaylistNode(cand)) return;
+            seen.add(cand);
+            found.push(cand);
+        }
+
+        const richContents = root?.richGridRenderer?.contents;
+        if (Array.isArray(richContents)) {
+            for (const entry of richContents) {
+                const item = entry?.richItemRenderer?.content || entry;
+                if (!item || typeof item !== 'object' || isPlaylistNode(item)) continue;
+                pushCandidate(item.lockupViewModel || item.videoRenderer || item.gridVideoRenderer || item);
+            }
+        }
 
         function walk(node, depth = 0) {
             if (!node || typeof node !== 'object' || depth > 35 || seen.has(node) || isPlaylistNode(node)) return;
@@ -264,13 +345,73 @@
         return found;
     }
 
+    function isNeedsReviewChannel(ch) {
+        if (!ch || !ch.scanned || ch.unsubscribed) return false;
+        if (ch.error || ch.unsubError) return true;
+        if (!ch.publishedText && !ch.noVideosConfirmed) return true;
+        return false;
+    }
+
+    function canSelectChannel(ch, busy) {
+        if (busy || !ch || ch.unsubscribed || !ch.scanned) return false;
+        return Boolean(ch.inactive || isNeedsReviewChannel(ch));
+    }
+
+    function toggleIdsSelection(ids) {
+        if (!ids.length) return;
+        const allSelected = ids.every(id => state.selected.has(id));
+        if (allSelected) {
+            for (const id of ids) state.selected.delete(id);
+        } else {
+            for (const id of ids) state.selected.add(id);
+        }
+        render();
+    }
+
     function formatActivityLabel(item) {
         if (item.unsubError) return item.unsubError;
-        if (item.error) return 'No se pudo comprobar';
+        if (item.errorKind === 'not_found_404') return 'URL no encontrada (404)';
+        if (item.errorKind === 'rate_or_network') return 'Bloqueo temporal / Red';
+        if (item.error) return item.error;
         if (!item.scanned) return 'Pendiente';
         if (item.publishedText) return `Último vídeo: ${item.publishedText}`;
         if (item.noVideosConfirmed) return 'Sin vídeos publicados';
         return 'Fecha no disponible';
+    }
+
+    function getSortScore(channel) {
+        if (channel.noVideosConfirmed) return Number.MAX_SAFE_INTEGER;
+        if (typeof channel.monthsAgo === 'number') return channel.monthsAgo;
+        return -1;
+    }
+
+    function sortChannelsList(list) {
+        const copy = [...list];
+        const mode = state.sortBy || CONFIG.defaultSort;
+
+        if (mode === 'alpha_asc') {
+            copy.sort((a, b) => normalizeText(a.name).localeCompare(normalizeText(b.name), 'es', { sensitivity: 'base' }));
+            return copy;
+        }
+        if (mode === 'alpha_desc') {
+            copy.sort((a, b) => normalizeText(b.name).localeCompare(normalizeText(a.name), 'es', { sensitivity: 'base' }));
+            return copy;
+        }
+        if (mode === 'inactivity_asc') {
+            copy.sort((a, b) => {
+                const diff = getSortScore(a) - getSortScore(b);
+                if (diff !== 0) return diff;
+                return normalizeText(a.name).localeCompare(normalizeText(b.name), 'es', { sensitivity: 'base' });
+            });
+            return copy;
+        }
+
+        copy.sort((a, b) => {
+            const diff = getSortScore(b) - getSortScore(a);
+            if (diff !== 0) return diff;
+            return normalizeText(a.name).localeCompare(normalizeText(b.name), 'es', { sensitivity: 'base' });
+        });
+        return copy;
     }
 
     function createLogoSvg(size = 22) {
@@ -514,7 +655,7 @@
             meta: {
                 id: 'v1_web',
                 author: AUTHOR,
-                description: 'DOM + avatares + primer vídeo en /videos + baja en interfaz'
+                description: 'DOM + avatares + primer vídeo en /videos + perfiles de velocidad + baja en interfaz'
             },
 
             getSubscriptionsFromDom() {
@@ -542,7 +683,8 @@
                                 inactive: false,
                                 unsubscribed: false,
                                 unsubError: null,
-                                error: null
+                                error: null,
+                                errorKind: null
                             });
                         } else if (!map.get(path).avatar && avatar) {
                             map.get(path).avatar = avatar;
@@ -571,7 +713,7 @@
             },
 
             findFirstDateInScope(scope) {
-                const candidates = findVideoNodesDeep(scope);
+                const candidates = findVideoNodesOrdered(scope);
                 for (const vid of candidates) {
                     const publishedText = extractPublishedTextFromVideoNode(vid);
                     if (publishedText) {
@@ -583,15 +725,13 @@
                     }
                 }
 
-                const directStrings = collectStrings(scope, [], 0, 26);
-                for (const str of directStrings) {
-                    if (parseRelativeMonths(str) !== null) {
-                        return {
-                            publishedText: str,
-                            monthsAgo: parseRelativeMonths(str),
-                            hasVideos: true
-                        };
-                    }
+                const directHit = findFirstRelativeMatchInNode(scope, 0, 24);
+                if (directHit) {
+                    return {
+                        publishedText: directHit,
+                        monthsAgo: parseRelativeMonths(directHit),
+                        hasVideos: true
+                    };
                 }
 
                 return {
@@ -654,7 +794,7 @@
                     };
                 }
 
-                const emptyText = normalizeText(collectStrings(videosScope || {}, [], 0, 14).join(' '));
+                const emptyText = normalizeText(collectStrings(videosScope || {}, [], 0, 12).join(' '));
                 const noVideosConfirmed = /este canal no tiene ningun video|this channel has no videos|no videos/.test(emptyText);
 
                 return {
@@ -671,16 +811,52 @@
                 let workingPath = channel.path;
                 const baseChannel = liveAvatar ? { ...channel, avatar: liveAvatar, url: location.origin + workingPath } : channel;
 
-                let res = await fetch(`${workingPath}/videos`, { credentials: 'same-origin' });
+                let res;
+                try {
+                    res = await fetch(`${workingPath}/videos`, { credentials: 'same-origin' });
+                } catch {
+                    return {
+                        ...baseChannel,
+                        path: workingPath,
+                        url: location.origin + workingPath,
+                        scanned: true,
+                        error: 'Bloqueo temporal / Red',
+                        errorKind: 'rate_or_network'
+                    };
+                }
 
                 if (res.status === 404) {
-                    const baseRes = await fetch(workingPath, { credentials: 'same-origin' });
+                    let baseRes;
+                    try {
+                        baseRes = await fetch(workingPath, { credentials: 'same-origin' });
+                    } catch {
+                        return {
+                            ...baseChannel,
+                            path: workingPath,
+                            url: location.origin + workingPath,
+                            scanned: true,
+                            error: 'Bloqueo temporal / Red',
+                            errorKind: 'rate_or_network'
+                        };
+                    }
+
                     if (baseRes.ok) {
                         const baseHtml = await baseRes.text();
                         const resolvedFromHtml = extractPathFromHtml(baseHtml, workingPath);
                         if (resolvedFromHtml !== workingPath) {
                             workingPath = resolvedFromHtml;
-                            res = await fetch(`${workingPath}/videos`, { credentials: 'same-origin' });
+                            try {
+                                res = await fetch(`${workingPath}/videos`, { credentials: 'same-origin' });
+                            } catch {
+                                return {
+                                    ...baseChannel,
+                                    path: workingPath,
+                                    url: location.origin + workingPath,
+                                    scanned: true,
+                                    error: 'Bloqueo temporal / Red',
+                                    errorKind: 'rate_or_network'
+                                };
+                            }
                         }
 
                         if (!res.ok) {
@@ -691,19 +867,56 @@
                             if (videosUrl) {
                                 const cleanVideosPath = sanitizePath(videosUrl.replace(/\/videos\/?$/, '')) || workingPath;
                                 workingPath = cleanVideosPath;
-                                res = await fetch(`${workingPath}/videos`, { credentials: 'same-origin' });
+                                try {
+                                    res = await fetch(`${workingPath}/videos`, { credentials: 'same-origin' });
+                                } catch {
+                                    return {
+                                        ...baseChannel,
+                                        path: workingPath,
+                                        url: location.origin + workingPath,
+                                        scanned: true,
+                                        error: 'Bloqueo temporal / Red',
+                                        errorKind: 'rate_or_network'
+                                    };
+                                }
                             }
                         }
                     } else if (baseRes.status === 404) {
-                        return { ...baseChannel, path: workingPath, url: location.origin + workingPath, scanned: true, error: 'Canal no disponible' };
+                        return {
+                            ...baseChannel,
+                            path: workingPath,
+                            url: location.origin + workingPath,
+                            scanned: true,
+                            error: 'URL no encontrada (404)',
+                            errorKind: 'not_found_404'
+                        };
                     }
                 }
 
                 if (!res.ok) {
-                    return { ...baseChannel, path: workingPath, url: location.origin + workingPath, scanned: true, error: 'No se pudo comprobar' };
+                    const kind = res.status === 404 ? 'not_found_404' : 'rate_or_network';
+                    return {
+                        ...baseChannel,
+                        path: workingPath,
+                        url: location.origin + workingPath,
+                        scanned: true,
+                        error: kind === 'not_found_404' ? 'URL no encontrada (404)' : 'Bloqueo temporal / Red',
+                        errorKind: kind
+                    };
                 }
 
                 const html = await res.text();
+                if (html.includes('/sorry/index') || html.includes('google.com/sorry')) {
+                    return {
+                        ...baseChannel,
+                        path: workingPath,
+                        url: location.origin + workingPath,
+                        scanned: true,
+                        error: 'Bloqueo temporal / Red',
+                        errorKind: 'rate_or_network'
+                    };
+                }
+
                 const data = this.extractYtInitialData(html);
                 const resolvedAvatar =
                     baseChannel.avatar ||
@@ -723,10 +936,19 @@
                             noVideosConfirmed: false,
                             publishedText: fallbackText,
                             monthsAgo: parseRelativeMonths(fallbackText),
-                            error: null
+                            error: null,
+                            errorKind: null
                         };
                     }
-                    return { ...baseChannel, avatar: resolvedAvatar, path: workingPath, url: location.origin + workingPath, scanned: true, error: 'No se pudo comprobar' };
+                    return {
+                        ...baseChannel,
+                        avatar: resolvedAvatar,
+                        path: workingPath,
+                        url: location.origin + workingPath,
+                        scanned: true,
+                        error: 'No se pudo comprobar',
+                        errorKind: 'parse_or_data'
+                    };
                 }
 
                 const canonicalUrl = data?.metadata?.channelMetadataRenderer?.vanityChannelUrl || data?.metadata?.channelMetadataRenderer?.channelUrl;
@@ -734,7 +956,15 @@
 
                 const parsed = this.parseLatestVideo(data, html);
                 if (parsed.schemaOk === false) {
-                    return { ...baseChannel, avatar: resolvedAvatar, path: resolvedPath, url: location.origin + resolvedPath, scanned: true, error: 'No se pudo comprobar' };
+                    return {
+                        ...baseChannel,
+                        avatar: resolvedAvatar,
+                        path: resolvedPath,
+                        url: location.origin + resolvedPath,
+                        scanned: true,
+                        error: 'No se pudo comprobar',
+                        errorKind: 'parse_or_data'
+                    };
                 }
 
                 return {
@@ -747,7 +977,8 @@
                     noVideosConfirmed: parsed.noVideosConfirmed,
                     publishedText: parsed.publishedText,
                     monthsAgo: parsed.monthsAgo,
-                    error: null
+                    error: null,
+                    errorKind: null
                 };
             },
 
@@ -775,7 +1006,7 @@
             const confirmedEmpty = Boolean(ch.noVideosConfirmed);
             ch.inactive = Boolean(ch.scanned) && !ch.unsubscribed && !ch.error && (confirmedEmpty || confirmedOld);
         }
-        const validIds = new Set(state.channels.filter(c => c.inactive).map(c => c.id));
+        const validIds = new Set(state.channels.filter(c => c.inactive || isNeedsReviewChannel(c)).map(c => c.id));
         for (const id of [...state.selected]) {
             if (!validIds.has(id)) state.selected.delete(id);
         }
@@ -803,30 +1034,67 @@
             return;
         }
 
+        const profile = getActiveSpeedProfile();
         state.alertWarning = null;
         state.scanning = true;
         state.stopRequested = false;
         state.channels = list;
         state.selected.clear();
         state.progress = { current: 0, total: list.length };
-        state.statusText = `Revisando ${list.length} canales...`;
+        state.statusText = `Revisando ${list.length} canales (${profile.label})...`;
         render();
 
-        for (let i = 0; i < list.length; i++) {
+        const concurrency = Math.max(1, Math.min(3, Number(profile.concurrency) || 2));
+        const delayMs = Math.max(120, Number(profile.delayMs) || 240);
+        let completedCount = 0;
+        let consecutiveRateErrors = 0;
+
+        for (let start = 0; start < list.length; start += concurrency) {
             if (state.stopRequested) {
-                state.statusText = `Revisión detenida (${i} de ${list.length} canales).`;
+                state.statusText = `Revisión detenida (${completedCount} de ${list.length} canales).`;
                 break;
             }
-            try {
-                list[i] = await ad.checkChannelActivity(list[i]);
-            } catch {
-                list[i].scanned = true;
-                list[i].error = 'No se pudo comprobar';
-            }
-            state.progress.current = i + 1;
-            state.statusText = `Revisando canales (${i + 1} de ${list.length})`;
+
+            const end = Math.min(list.length, start + concurrency);
+            const batchIndices = [];
+            for (let idx = start; idx < end; idx++) batchIndices.push(idx);
+
+            let batchRateErrors = 0;
+
+            await Promise.all(
+                batchIndices.map(async idx => {
+                    if (state.stopRequested) return;
+                    try {
+                        list[idx] = await ad.checkChannelActivity(list[idx]);
+                        if (list[idx].errorKind === 'rate_or_network') {
+                            batchRateErrors++;
+                        }
+                    } catch {
+                        list[idx].scanned = true;
+                        list[idx].error = 'Bloqueo temporal / Red';
+                        list[idx].errorKind = 'rate_or_network';
+                        batchRateErrors++;
+                    }
+                    completedCount++;
+                })
+            );
+
+            consecutiveRateErrors = batchRateErrors > 0 ? consecutiveRateErrors + batchRateErrors : 0;
+
+            state.progress.current = completedCount;
+            state.statusText = `Revisando canales (${completedCount} de ${list.length}) · ${profile.label}`;
             render();
-            if (i < list.length - 1) await sleep(CONFIG.scanDelayMs);
+
+            if (end < list.length && !state.stopRequested) {
+                if (consecutiveRateErrors >= 3) {
+                    consecutiveRateErrors = 0;
+                    state.statusText = `Pausa preventiva (${CONFIG.sorryCooldownMs / 1000}s) tras detectar cortes por ritmo...`;
+                    render();
+                    await sleep(CONFIG.sorryCooldownMs);
+                } else {
+                    await sleep(delayMs);
+                }
+            }
         }
 
         recomputeInactive();
@@ -834,7 +1102,11 @@
         state.selected = new Set(inactiveList.map(c => c.id));
         state.scanning = false;
         if (!state.stopRequested) {
-            state.statusText = `Revisión finalizada: ${inactiveList.length} canales sin actividad en ${formatPeriodLabel()}.`;
+            const reviewCount = state.channels.filter(isNeedsReviewChannel).length;
+            const rateCount = state.channels.filter(c => c.errorKind === 'rate_or_network').length;
+            state.statusText = reviewCount
+                ? `Revisión finalizada: ${inactiveList.length} inactivos en ${formatPeriodLabel()} y ${reviewCount} a revisar${rateCount ? ` (${rateCount} por bloqueo/red)` : ''}.`
+                : `Revisión finalizada: ${inactiveList.length} canales sin actividad en ${formatPeriodLabel()}.`;
         }
         render();
     }
@@ -923,11 +1195,19 @@
     .badge-ver{font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:#1d2434;color:#cbd5e1;border:1px solid #2e384e}
     .credit{font-size:12px;color:#94a3b8}
     .controls{display:flex;flex-wrap:wrap;gap:9px;align-items:center;padding:11px 20px;border-bottom:1px solid #202635;background:#11151e}
+    .speed-notice{padding:8px 20px;border-bottom:1px solid #1d2331;background:#0d121b;font-size:12px;color:#cbd5e1;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+    .speed-notice strong{color:#fde68a}
+    .subbar{display:flex;flex-wrap:wrap;gap:9px;align-items:center;justify-content:space-between;padding:9px 20px;border-bottom:1px solid #1d2331;background:#0f131c}
+    .search-box{display:inline-flex;align-items:center;gap:7px;flex:1;min-width:210px;max-width:360px;background:#0b0e14;border:1px solid #283042;padding:5px 10px;border-radius:10px}
+    .search-box input{flex:1;min-width:0;border:none;background:transparent;color:#f8fafc;font-size:13px;outline:none}
+    .search-box input::placeholder{color:#64748b}
+    .clear-q{padding:2px 6px;border-radius:6px;font-size:11px;background:#181e2b;border:1px solid #2d364b;color:#cbd5e1}
     label.inline{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:#e2e8f0;background:#0b0e14;border:1px solid #283042;padding:5px 10px;border-radius:10px}
     input[type="number"],select{padding:3px 7px;border-radius:7px;border:1px solid #354058;background:#151a26;color:#fff;font-weight:700}
     input[type="number"]{width:58px;text-align:center}
     select{cursor:pointer}
     button{cursor:pointer;border:1px solid #2d364b;background:#1a202e;color:#f8fafc;padding:7px 12px;border-radius:10px;font-weight:600;font-size:13px;transition:background .15s,border-color .15s,transform .08s}
+    button.mini-btn{padding:4px 9px;font-size:11.5px;border-radius:8px}
     button:hover:not(:disabled){background:#242c3f;border-color:#3c4763}
     button:active:not(:disabled){transform:translateY(1px)}
     button:disabled{opacity:.42;cursor:not-allowed}
@@ -947,9 +1227,18 @@
     @keyframes pulsoSpin{to{transform:rotate(360deg)}}
     .prog-track{height:6px;width:100%;background:#19202e;border-radius:999px;overflow:hidden}
     .prog-fill{height:100%;width:0%;background:linear-gradient(90deg,#ff2a4b,#ff7a59);border-radius:999px;transition:width .2s ease}
-    .list{padding:14px 20px;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(265px,1fr));gap:10px;flex:1;align-content:start}
+    .list{padding:14px 20px;overflow:auto;display:flex;flex-direction:column;gap:14px;flex:1}
+    .section-block{display:flex;flex-direction:column;gap:10px}
+    .section-toolbar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+    .review-box{padding:12px 14px;border-radius:14px;background:rgba(251,191,36,.08);border:1px solid rgba(251,191,36,.32);display:flex;flex-direction:column;gap:6px}
+    .review-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:13px;font-weight:700;color:#fde68a}
+    .review-head-left{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+    .review-note{font-size:12px;color:#e2e8f0;line-height:1.45}
+    .section-label{font-size:12px;font-weight:700;color:#94a3b8;text-transform:uppercase;letter-spacing:.04em}
+    .grid-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(265px,1fr));gap:10px;align-content:start}
     .card{display:flex;flex-direction:column;justify-content:space-between;gap:10px;padding:11px 12px;border:1px solid #212838;border-radius:13px;background:#131822;min-width:0}
     .card:hover{border-color:#323c54}
+    .card.review-card{border-color:rgba(248,113,133,.32);background:#18141a}
     .card.done{opacity:.58;background:#10141c}
     .card-top{display:flex;align-items:center;gap:9px;min-width:0}
     .card input[type="checkbox"]{width:16px;height:16px;accent-color:#ff2a4b;cursor:pointer;flex-shrink:0}
@@ -960,12 +1249,12 @@
     .meta-group{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
     .tag{font-size:11px;font-weight:650;padding:2px 7px;border-radius:999px;background:#261720;color:#fda4af;border:1px solid rgba(251,113,133,.3)}
     .tag.ok{background:#12251d;color:#6ee7b7;border-color:rgba(52,211,153,.3)}
-    .tag.err{background:#291619;color:#fca5a5;border-color:rgba(248,113,133,.32)}
-    .tag.warn{background:#231f14;color:#fcd34d;border-color:rgba(251,191,36,.3)}
+    .tag.err{background:#291619;color:#fca5a5;border-color:rgba(248,113,133,.36)}
+    .tag.warn{background:#231f14;color:#fcd34d;border-color:rgba(251,191,36,.34)}
     .meta{font-size:11.5px;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:155px}
     .card a{color:#93c5fd;text-decoration:none;font-size:11.5px;font-weight:600;padding:4px 8px;border-radius:8px;border:1px solid #263046;background:#171d2a;flex-shrink:0}
     .card a:hover{background:#20283b;text-decoration:none}
-    .empty{grid-column:1/-1;text-align:center;color:#94a3b8;padding:42px 18px;border:1px dashed #242b3c;border-radius:15px;background:#121620}
+    .empty{text-align:center;color:#94a3b8;padding:42px 18px;border:1px dashed #242b3c;border-radius:15px;background:#121620}
     .empty strong{display:block;color:#f1f5f9;font-size:15px;margin-bottom:6px}
     .foot{padding:10px 20px;font-size:12px;color:#94a3b8;background:#131721;border-top:1px solid #232938;display:flex;justify-content:space-between;align-items:center;gap:12px}
   `;
@@ -987,6 +1276,78 @@
             img.replaceWith(fallback);
         };
         return img;
+    }
+
+    function createChannelCard(ch, busy) {
+        const needsReview = isNeedsReviewChannel(ch);
+        const card = document.createElement('div');
+        card.className = 'card' + (ch.unsubscribed ? ' done' : '') + (needsReview && !ch.unsubscribed ? ' review-card' : '');
+
+        const cardTop = document.createElement('div');
+        cardTop.className = 'card-top';
+
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = state.selected.has(ch.id);
+        cb.disabled = !canSelectChannel(ch, busy);
+        cb.onchange = () => {
+            if (cb.checked) state.selected.add(ch.id);
+            else state.selected.delete(ch.id);
+            render();
+        };
+
+        const avatarNode = createAvatarElement(ch);
+
+        const nameEl = document.createElement('div');
+        nameEl.className = 'name';
+        nameEl.title = ch.name;
+        nameEl.textContent = ch.name;
+
+        cardTop.append(cb, avatarNode, nameEl);
+
+        const cardBottom = document.createElement('div');
+        cardBottom.className = 'card-bottom';
+
+        const metaGroup = document.createElement('div');
+        metaGroup.className = 'meta-group';
+
+        const tag = document.createElement('span');
+        if (ch.unsubscribed) {
+            tag.className = 'tag ok';
+            tag.textContent = 'Dado de baja';
+        } else if (ch.publishedText && typeof ch.monthsAgo === 'number') {
+            tag.className = 'tag';
+            const formattedTime = formatMonthsAndYears(ch.monthsAgo);
+            tag.textContent = formattedTime;
+            tag.title = formattedTime;
+        } else if (ch.noVideosConfirmed) {
+            tag.className = 'tag warn';
+            tag.textContent = 'Sin vídeos';
+        } else if (!ch.scanned) {
+            tag.className = 'tag warn';
+            tag.textContent = 'Pendiente';
+        } else {
+            tag.className = 'tag err';
+            tag.textContent = ch.errorKind === 'not_found_404' ? 'URL 404' : 'Revisar URL';
+        }
+
+        const metaEl = document.createElement('span');
+        metaEl.className = 'meta';
+        const label = ch.unsubscribed ? 'Suscripción eliminada' : formatActivityLabel(ch);
+        metaEl.title = label;
+        metaEl.textContent = label;
+
+        metaGroup.append(tag, metaEl);
+
+        const link = document.createElement('a');
+        link.href = ch.url;
+        link.target = '_blank';
+        link.rel = 'noreferrer noopener';
+        link.textContent = 'Ver canal';
+
+        cardBottom.append(metaGroup, link);
+        card.append(cardTop, cardBottom);
+        return card;
     }
 
     const panel = document.createElement('div');
@@ -1011,9 +1372,32 @@
     function render() {
         const busy = state.scanning || state.unfollowing;
         const hasCompletedScan = state.channels.some(c => c.scanned) && !state.scanning;
-        const shownChannels = state.channels.filter(c => c.inactive || c.unsubscribed || c.error || Boolean(c.unsubError) || (state.stopRequested && !c.scanned));
-        const selectableIds = shownChannels.filter(c => !c.unsubscribed && c.scanned && c.inactive).map(c => c.id);
+        const normQuery = normalizeText(state.searchQuery);
+        const activeSpeed = getActiveSpeedProfile();
+
+        const baseChannels = state.channels.filter(c =>
+            c.inactive || c.unsubscribed || isNeedsReviewChannel(c) || (state.stopRequested && !c.scanned)
+        );
+
+        const filteredChannels = normQuery
+            ? baseChannels.filter(c =>
+                normalizeText(c.name).includes(normQuery) ||
+                normalizeText(c.path).includes(normQuery)
+            )
+            : baseChannels;
+
+        const reviewChannels = sortChannelsList(filteredChannels.filter(c => !c.unsubscribed && isNeedsReviewChannel(c)));
+        const mainChannels = sortChannelsList(filteredChannels.filter(c => !(!c.unsubscribed && isNeedsReviewChannel(c))));
+        const shownChannels = [...reviewChannels, ...mainChannels];
+
+        const selectableIds = shownChannels.filter(c => canSelectChannel(c, busy)).map(c => c.id);
         const allChecked = selectableIds.length > 0 && selectableIds.every(id => state.selected.has(id));
+
+        const reviewSelectableIds = reviewChannels.filter(c => canSelectChannel(c, busy)).map(c => c.id);
+        const allReviewChecked = reviewSelectableIds.length > 0 && reviewSelectableIds.every(id => state.selected.has(id));
+
+        const mainSelectableIds = mainChannels.filter(c => canSelectChannel(c, busy)).map(c => c.id);
+        const allMainChecked = mainSelectableIds.length > 0 && mainSelectableIds.every(id => state.selected.has(id));
 
         panel.hidden = state.minimized;
         dockTab.hidden = !state.minimized;
@@ -1098,6 +1482,25 @@
 
         pLabel.append(pInput, uSelect);
 
+        const speedLabel = document.createElement('label');
+        speedLabel.className = 'inline';
+        speedLabel.textContent = 'Velocidad:';
+
+        const speedSelect = document.createElement('select');
+        speedSelect.disabled = busy;
+        for (const key of ['slow', 'fast', 'very_fast']) {
+            const opt = document.createElement('option');
+            opt.value = key;
+            opt.textContent = SPEED_PROFILES[key].label;
+            speedSelect.append(opt);
+        }
+        speedSelect.value = activeSpeed.key;
+        speedSelect.onchange = () => {
+            state.speedProfile = speedSelect.value in SPEED_PROFILES ? speedSelect.value : CONFIG.defaultSpeed;
+            render();
+        };
+        speedLabel.append(speedSelect);
+
         const scanBtn = document.createElement('button');
         scanBtn.className = 'primary';
         scanBtn.textContent = state.scanning ? 'Revisando...' : 'Analizar canales';
@@ -1105,13 +1508,9 @@
         scanBtn.onclick = () => scanChannels();
 
         const selectAllBtn = document.createElement('button');
-        selectAllBtn.textContent = allChecked ? 'Desmarcar todos' : 'Marcar todos';
+        selectAllBtn.textContent = allChecked ? 'Desmarcar visibles' : 'Marcar visibles';
         selectAllBtn.disabled = busy || !selectableIds.length;
-        selectAllBtn.onclick = () => {
-            if (allChecked) state.selected.clear();
-            else state.selected = new Set(selectableIds);
-            render();
-        };
+        selectAllBtn.onclick = () => toggleIdsSelection(selectableIds);
 
         const unsubBtn = document.createElement('button');
         unsubBtn.className = 'danger';
@@ -1126,7 +1525,70 @@
             state.stopRequested = true;
         };
 
-        controls.append(pLabel, scanBtn, selectAllBtn, unsubBtn, stopBtn);
+        controls.append(pLabel, speedLabel, scanBtn, selectAllBtn, unsubBtn, stopBtn);
+
+        const speedNotice = document.createElement('div');
+        speedNotice.className = 'speed-notice';
+        const speedNoticeText = document.createElement('span');
+        const speedBold = document.createElement('strong');
+        speedBold.textContent = `${activeSpeed.label}: `;
+        speedNoticeText.append(speedBold, document.createTextNode(activeSpeed.riskText));
+        speedNotice.append(speedNoticeText);
+
+        const subbar = document.createElement('div');
+        subbar.className = 'subbar';
+
+        const searchBox = document.createElement('div');
+        searchBox.className = 'search-box';
+
+        const searchInput = document.createElement('input');
+        searchInput.type = 'search';
+        searchInput.placeholder = 'Buscar canal para revisar o conservar...';
+        searchInput.value = state.searchQuery;
+        searchInput.oninput = () => {
+            state.searchQuery = searchInput.value;
+            render();
+        };
+
+        searchBox.append(searchInput);
+
+        if (state.searchQuery) {
+            const clearBtn = document.createElement('button');
+            clearBtn.type = 'button';
+            clearBtn.className = 'clear-q';
+            clearBtn.textContent = 'Limpiar';
+            clearBtn.onclick = () => {
+                state.searchQuery = '';
+                render();
+            };
+            searchBox.append(clearBtn);
+        }
+
+        const sortLabel = document.createElement('label');
+        sortLabel.className = 'inline';
+        sortLabel.textContent = 'Ordenar por:';
+
+        const sortSelect = document.createElement('select');
+        const sortOptions = [
+            ['inactivity_desc', 'Más inactivos primero'],
+            ['inactivity_asc', 'Menos inactivos primero'],
+            ['alpha_asc', 'Alfabético (A → Z)'],
+            ['alpha_desc', 'Alfabético (Z → A)']
+        ];
+        for (const [val, text] of sortOptions) {
+            const opt = document.createElement('option');
+            opt.value = val;
+            opt.textContent = text;
+            sortSelect.append(opt);
+        }
+        sortSelect.value = state.sortBy;
+        sortSelect.onchange = () => {
+            state.sortBy = sortSelect.value;
+            render();
+        };
+
+        sortLabel.append(sortSelect);
+        subbar.append(searchBox, sortLabel);
 
         const alertBanner = document.createElement('div');
         alertBanner.className = 'alert-banner';
@@ -1162,7 +1624,9 @@
         }
 
         const stText = document.createElement('span');
-        stText.textContent = state.statusText;
+        stText.textContent = normQuery
+            ? `${state.statusText} · Filtro: "${state.searchQuery.trim()}" (${shownChannels.length} mostrados)`
+            : state.statusText;
         statusLeft.append(stText);
 
         const stProg = document.createElement('span');
@@ -1192,88 +1656,98 @@
             const empty = document.createElement('div');
             empty.className = 'empty';
             const emptyTitle = document.createElement('strong');
-            emptyTitle.textContent = hasCompletedScan
-                ? 'No se encontraron canales inactivos'
-                : 'Panel de revisión listo';
+            if (normQuery && baseChannels.length) {
+                emptyTitle.textContent = 'Ningún canal coincide con la búsqueda';
+            } else {
+                emptyTitle.textContent = hasCompletedScan
+                    ? 'No se encontraron canales inactivos'
+                    : 'Panel de revisión listo';
+            }
             const emptyDesc = document.createElement('span');
-            emptyDesc.textContent = hasCompletedScan
-                ? `Todos los canales revisados (${state.channels.length}) tienen actividad reciente dentro de ${formatPeriodLabel()}.`
-                : 'Abre https://www.youtube.com/feed/channels, desplázate para cargar tu lista si es larga y pulsa "Analizar canales".';
+            if (normQuery && baseChannels.length) {
+                emptyDesc.textContent = `Prueba con otro nombre o pulsa "Limpiar" para ver los ${baseChannels.length} canales disponibles.`;
+            } else {
+                emptyDesc.textContent = hasCompletedScan
+                    ? `Todos los canales revisados (${state.channels.length}) tienen actividad reciente dentro de ${formatPeriodLabel()}.`
+                    : 'Abre https://www.youtube.com/feed/channels, desplázate para cargar tu lista si es larga y pulsa "Analizar canales".';
+            }
             empty.append(emptyTitle, emptyDesc);
             list.append(empty);
         } else {
-            for (const ch of shownChannels) {
-                const card = document.createElement('div');
-                card.className = 'card' + (ch.unsubscribed ? ' done' : '');
+            if (reviewChannels.length) {
+                const reviewBlock = document.createElement('div');
+                reviewBlock.className = 'section-block';
 
-                const cardTop = document.createElement('div');
-                cardTop.className = 'card-top';
+                const reviewBox = document.createElement('div');
+                reviewBox.className = 'review-box';
 
-                const cb = document.createElement('input');
-                cb.type = 'checkbox';
-                cb.checked = state.selected.has(ch.id);
-                cb.disabled = busy || ch.unsubscribed || !ch.scanned;
-                cb.onchange = () => {
-                    if (cb.checked) state.selected.add(ch.id);
-                    else state.selected.delete(ch.id);
-                    render();
-                };
+                const reviewHead = document.createElement('div');
+                reviewHead.className = 'review-head';
 
-                const avatarNode = createAvatarElement(ch);
+                const reviewHeadLeft = document.createElement('div');
+                reviewHeadLeft.className = 'review-head-left';
 
-                const nameEl = document.createElement('div');
-                nameEl.className = 'name';
-                nameEl.title = ch.name;
-                nameEl.textContent = ch.name;
+                const reviewTitle = document.createElement('span');
+                reviewTitle.textContent = `Canales a revisar por URL o bloqueo/red (${reviewChannels.length})`;
+                const reviewBadge = document.createElement('span');
+                reviewBadge.className = 'tag err';
+                reviewBadge.textContent = 'Baja disponible';
+                reviewHeadLeft.append(reviewTitle, reviewBadge);
 
-                cardTop.append(cb, avatarNode, nameEl);
+                const reviewToggleBtn = document.createElement('button');
+                reviewToggleBtn.type = 'button';
+                reviewToggleBtn.className = 'mini-btn';
+                reviewToggleBtn.textContent = allReviewChecked ? 'Desmarcar revisión' : 'Marcar revisión';
+                reviewToggleBtn.disabled = busy || !reviewSelectableIds.length;
+                reviewToggleBtn.onclick = () => toggleIdsSelection(reviewSelectableIds);
 
-                const cardBottom = document.createElement('div');
-                cardBottom.className = 'card-bottom';
+                reviewHead.append(reviewHeadLeft, reviewToggleBtn);
 
-                const metaGroup = document.createElement('div');
-                metaGroup.className = 'meta-group';
+                const reviewNote = document.createElement('div');
+                reviewNote.className = 'review-note';
+                reviewNote.textContent = 'En rojo se muestran canales con URL 404 o afectados por bloqueo temporal / red (302 google.com/sorry o fallo de comprobación); no es un fallo grave y puedes darlos de baja igual si quieres. En amarillo quedan los canales sin vídeos o inactivos.';
 
-                const tag = document.createElement('span');
-                if (ch.unsubscribed) {
-                    tag.className = 'tag ok';
-                    tag.textContent = 'Dado de baja';
-                } else if (ch.publishedText && typeof ch.monthsAgo === 'number') {
-                    tag.className = 'tag';
-                    const formattedTime = formatMonthsAndYears(ch.monthsAgo);
-                    tag.textContent = formattedTime;
-                    tag.title = formattedTime;
-                } else if (ch.noVideosConfirmed) {
-                    tag.className = 'tag';
-                    tag.textContent = 'Sin vídeos';
-                } else if (ch.error || ch.unsubError) {
-                    tag.className = 'tag err';
-                    tag.textContent = 'Revisar';
-                } else if (!ch.scanned) {
-                    tag.className = 'tag warn';
-                    tag.textContent = 'Pendiente';
-                } else {
-                    tag.className = 'tag warn';
-                    tag.textContent = 'Revisar';
+                reviewBox.append(reviewHead, reviewNote);
+
+                const reviewGrid = document.createElement('div');
+                reviewGrid.className = 'grid-cards';
+                for (const ch of reviewChannels) {
+                    reviewGrid.append(createChannelCard(ch, busy));
                 }
 
-                const metaEl = document.createElement('span');
-                metaEl.className = 'meta';
-                const label = ch.unsubscribed ? 'Suscripción eliminada' : formatActivityLabel(ch);
-                metaEl.title = label;
-                metaEl.textContent = label;
+                reviewBlock.append(reviewBox, reviewGrid);
+                list.append(reviewBlock);
+            }
 
-                metaGroup.append(tag, metaEl);
+            if (mainChannels.length) {
+                const mainBlock = document.createElement('div');
+                mainBlock.className = 'section-block';
 
-                const link = document.createElement('a');
-                link.href = ch.url;
-                link.target = '_blank';
-                link.rel = 'noreferrer noopener';
-                link.textContent = 'Ver canal';
+                const mainToolbar = document.createElement('div');
+                mainToolbar.className = 'section-toolbar';
 
-                cardBottom.append(metaGroup, link);
-                card.append(cardTop, cardBottom);
-                list.append(card);
+                const mainLabel = document.createElement('div');
+                mainLabel.className = 'section-label';
+                mainLabel.textContent = `Canales detectados y estado (${mainChannels.length})`;
+
+                const mainToggleBtn = document.createElement('button');
+                mainToggleBtn.type = 'button';
+                mainToggleBtn.className = 'mini-btn';
+                mainToggleBtn.textContent = allMainChecked ? 'Desmarcar detectados' : 'Marcar detectados';
+                mainToggleBtn.disabled = busy || !mainSelectableIds.length;
+                mainToggleBtn.onclick = () => toggleIdsSelection(mainSelectableIds);
+
+                mainToolbar.append(mainLabel, mainToggleBtn);
+                mainBlock.append(mainToolbar);
+
+                const mainGrid = document.createElement('div');
+                mainGrid.className = 'grid-cards';
+                for (const ch of mainChannels) {
+                    mainGrid.append(createChannelCard(ch, busy));
+                }
+
+                mainBlock.append(mainGrid);
+                list.append(mainBlock);
             }
         }
 
@@ -1285,7 +1759,16 @@
         footRight.textContent = `${APP} · Suscripciones inactivas`;
         foot.append(footLeft, footRight);
 
-        panel.append(head, controls, alertBanner, statusBox, list, foot);
+        panel.append(head, controls, speedNotice, subbar, alertBanner, statusBox, list, foot);
+
+        if (normQuery && shadow.activeElement !== searchInput) {
+            const activeTag = shadow.activeElement?.tagName;
+            if (activeTag !== 'SELECT' && activeTag !== 'INPUT' && activeTag !== 'BUTTON') {
+                searchInput.focus({ preventScroll: true });
+                const len = searchInput.value.length;
+                try { searchInput.setSelectionRange(len, len); } catch { }
+            }
+        }
     }
 
     function show() {
