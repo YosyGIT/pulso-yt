@@ -1,4 +1,4 @@
-/* Pulso v1.5.24 — Creado por YosyGIT
+/* Pulso v1.5.27 — Creado por YosyGIT
    Auditoría y limpieza de suscripciones inactivas en YouTube.
    Pegar en la consola estando en https://www.youtube.com/feed/channels (con sesión iniciada). */
 (() => {
@@ -6,7 +6,7 @@
 
     const APP = 'Pulso';
     const AUTHOR = 'YosyGIT';
-    const VERSION = '1.5.24';
+    const VERSION = '1.5.27';
     const SVG_NS = 'http://www.w3.org/2000/svg';
 
     if (location.hostname !== 'www.youtube.com') {
@@ -137,7 +137,7 @@
         }
 
         const relMatch = clean.match(
-            /(?:hace\s*)?(\d+(?:[.,]\d+)?)\s*(anos?|ano|a|years?|yr|yrs|meses?|mes|m|months?|mo|semanas?|sem|weeks?|wk|wks|dias?|dia|days?|d|horas?|hora|hours?|h|minutos?|minuto|minutes?|min|segundos?|segundo|seconds?|s)(?:\s+(?:atras|ago))?(?=$|[^a-z])/
+            /(?:hace\s*)?(\d+(?:[.,]\d+)?)\s*(anos?|ano|a|years?|yr|yrs|meses?|mes|m|months?|mo|semanas?|sem|weeks?|wk|wks|dias?|dia|days?|d|horas?|hora|hours?|h|minutos?|minuto|minutes?|min|segundos?|segundo|seconds?|s)(?:\s+(?:atras|ago))?(?=$|[^a-z.])/
         );
         if (relMatch) {
             const hasContext = /(?:hace|atras|ago)\b/.test(clean) || !/^[amhdws]$/.test(relMatch[2]);
@@ -158,15 +158,15 @@
         return null;
     }
 
-    function collectStrings(node, out = [], depth = 0) {
-        if (!node || depth > 11) return out;
+    function collectStrings(node, out = [], depth = 0, maxDepth = 18) {
+        if (!node || depth > maxDepth) return out;
         if (typeof node === 'string') {
             const s = node.trim();
             if (s) out.push(s);
             return out;
         }
         if (Array.isArray(node)) {
-            for (const item of node) collectStrings(item, out, depth + 1);
+            for (const item of node) collectStrings(item, out, depth + 1, maxDepth);
             return out;
         }
         if (typeof node === 'object') {
@@ -178,30 +178,36 @@
                 if (joined) out.push(joined);
             }
             for (const val of Object.values(node)) {
-                if (val && typeof val === 'object') collectStrings(val, out, depth + 1);
+                if (val && typeof val === 'object') collectStrings(val, out, depth + 1, maxDepth);
             }
         }
         return out;
     }
 
+    function isPlaylistNode(node) {
+        if (!node || typeof node !== 'object') return false;
+        return Boolean(node.playlistRenderer || node.gridPlaylistRenderer || node.lockupPlaylistViewModel || node.playlistId);
+    }
+
     function extractPublishedTextFromVideoNode(vid) {
-        if (!vid || typeof vid !== 'object') return null;
+        if (!vid || typeof vid !== 'object' || isPlaylistNode(vid)) return null;
 
         const prioritySources = [
             vid.publishedTimeText,
             vid.upcomingEventData?.upcomingText,
             vid.metadata?.videoMetadataViewModel?.timeText,
+            vid.metadata?.lockupMetadataViewModel?.metadata?.contentMetadataViewModel?.metadataRows,
             vid.contentMetadataViewModel?.metadataRows
         ];
 
         for (const src of prioritySources) {
-            const strings = collectStrings(src);
+            const strings = collectStrings(src, [], 0, 14);
             for (const str of strings) {
                 if (parseRelativeMonths(str) !== null) return str;
             }
         }
 
-        const allStrings = collectStrings(vid, [], 0);
+        const allStrings = collectStrings(vid, [], 0, 18);
         for (const str of allStrings) {
             if (parseRelativeMonths(str) !== null) return str;
         }
@@ -212,7 +218,7 @@
     function extractPublishedTextFromHtml(html) {
         if (!html || typeof html !== 'string') return null;
         const matches = html.match(
-            /(?:hace\s+\d+\s+(?:anos?|ano|a|meses?|mes|m|semanas?|sem|dias?|dia|d|horas?|hora|h|minutos?|minuto|min)|\d+\s+(?:years?|yr|yrs|months?|mo|weeks?|wk|wks|days?|d|hours?|h|minutes?|min)\s+ago)/gi
+            /(?:hace\s+\d+\s+(?:anos?|ano|a|meses?|mes|m|semanas?|sem\.?|dias?|dia|d|horas?|hora|h|minutos?|minuto|min)|\d+\s+(?:years?|yr|yrs|months?|mo|weeks?|wk|wks|days?|d|hours?|h|minutes?|min)\s+ago)/gi
         ) || [];
 
         for (const raw of matches) {
@@ -229,7 +235,7 @@
         const seen = new Set();
 
         function walk(node, depth = 0) {
-            if (!node || typeof node !== 'object' || depth > 28 || seen.has(node)) return;
+            if (!node || typeof node !== 'object' || depth > 35 || seen.has(node) || isPlaylistNode(node)) return;
             seen.add(node);
 
             if (Array.isArray(node)) {
@@ -243,7 +249,10 @@
                 node.lockupViewModel ||
                 (node.contentId && (node.metadata || node.contentMetadataViewModel))
             ) {
-                found.push(node.videoRenderer || node.gridVideoRenderer || node.lockupViewModel || node);
+                const candidate = node.videoRenderer || node.gridVideoRenderer || node.lockupViewModel || node;
+                if (!isPlaylistNode(candidate)) {
+                    found.push(candidate);
+                }
             }
 
             for (const val of Object.values(node)) {
@@ -505,7 +514,7 @@
             meta: {
                 id: 'v1_web',
                 author: AUTHOR,
-                description: 'DOM + avatares + detección de actividad + baja en interfaz'
+                description: 'DOM + avatares + primer vídeo en /videos + baja en interfaz'
             },
 
             getSubscriptionsFromDom() {
@@ -574,8 +583,8 @@
                     }
                 }
 
-                const scopeStrings = collectStrings(scope, [], 0);
-                for (const str of scopeStrings) {
+                const directStrings = collectStrings(scope, [], 0, 26);
+                for (const str of directStrings) {
                     if (parseRelativeMonths(str) !== null) {
                         return {
                             publishedText: str,
@@ -592,6 +601,17 @@
                 };
             },
 
+            findVideosTab(tabs) {
+                if (!Array.isArray(tabs)) return null;
+                return (
+                    tabs.find(t => {
+                        const title = normalizeText(t?.tabRenderer?.title || '');
+                        const url = t?.tabRenderer?.endpoint?.commandMetadata?.webCommandMetadata?.url || '';
+                        return title === 'videos' || title === 'vídeos' || /\/videos\/?$/.test(url);
+                    }) || null
+                );
+            },
+
             parseLatestVideo(data, rawHtml = '') {
                 const browseRoot = data?.contents?.twoColumnBrowseResultsRenderer;
                 const tabs = browseRoot?.tabs;
@@ -599,19 +619,19 @@
                     return { schemaOk: false, error: 'No se pudo leer el canal' };
                 }
 
-                const videosTab = Array.isArray(tabs)
-                    ? (tabs.find(t => /videos|vídeos/i.test(t?.tabRenderer?.title || '')) ||
-                        tabs.find(t => t?.tabRenderer?.selected) ||
-                        tabs[1] ||
-                        tabs[0])
-                    : null;
-
-                const primaryScope = videosTab?.tabRenderer?.content || browseRoot;
-                let found = this.findFirstDateInScope(primaryScope);
-
-                if (!found.publishedText && browseRoot) {
-                    found = this.findFirstDateInScope(browseRoot);
+                const videosTab = this.findVideosTab(tabs);
+                if (!videosTab) {
+                    return {
+                        schemaOk: true,
+                        hasVideos: false,
+                        noVideosConfirmed: false,
+                        publishedText: null,
+                        monthsAgo: null
+                    };
                 }
+
+                const videosScope = videosTab.tabRenderer?.content;
+                let found = this.findFirstDateInScope(videosScope);
 
                 if (!found.publishedText && rawHtml) {
                     const htmlDate = extractPublishedTextFromHtml(rawHtml);
@@ -634,7 +654,7 @@
                     };
                 }
 
-                const emptyText = normalizeText(collectStrings(primaryScope || {}, [], 0).join(' '));
+                const emptyText = normalizeText(collectStrings(videosScope || {}, [], 0, 14).join(' '));
                 const noVideosConfirmed = /este canal no tiene ningun video|this channel has no videos|no videos/.test(emptyText);
 
                 return {
@@ -665,32 +685,13 @@
 
                         if (!res.ok) {
                             const baseData = this.extractYtInitialData(baseHtml);
-                            const metaAvatar = extractAvatarFromThumbnails(baseData?.metadata?.channelMetadataRenderer?.avatar?.thumbnails) || baseChannel.avatar;
                             const tabs = baseData?.contents?.twoColumnBrowseResultsRenderer?.tabs;
-                            const videosTabObj = Array.isArray(tabs)
-                                ? tabs.find(t => /videos|vídeos/i.test(t?.tabRenderer?.title || '') || t?.tabRenderer?.endpoint?.commandMetadata?.webCommandMetadata?.url?.endsWith('/videos'))
-                                : null;
+                            const videosTabObj = this.findVideosTab(tabs);
                             const videosUrl = videosTabObj?.tabRenderer?.endpoint?.commandMetadata?.webCommandMetadata?.url;
                             if (videosUrl) {
-                                const cleanVideosPath = sanitizePath(videosUrl.replace(/\/videos$/, '')) || workingPath;
+                                const cleanVideosPath = sanitizePath(videosUrl.replace(/\/videos\/?$/, '')) || workingPath;
                                 workingPath = cleanVideosPath;
                                 res = await fetch(`${workingPath}/videos`, { credentials: 'same-origin' });
-                            } else if (baseData) {
-                                const parsedFallback = this.parseLatestVideo(baseData, baseHtml);
-                                if (parsedFallback.schemaOk !== false) {
-                                    return {
-                                        ...baseChannel,
-                                        avatar: metaAvatar,
-                                        path: workingPath,
-                                        url: location.origin + workingPath,
-                                        scanned: true,
-                                        hasVideos: parsedFallback.hasVideos,
-                                        noVideosConfirmed: parsedFallback.noVideosConfirmed,
-                                        publishedText: parsedFallback.publishedText,
-                                        monthsAgo: parsedFallback.monthsAgo,
-                                        error: null
-                                    };
-                                }
                             }
                         }
                     } else if (baseRes.status === 404) {

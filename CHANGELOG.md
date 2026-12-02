@@ -2,6 +2,23 @@
 
 Todos los cambios notables de **Pulso** se documentan en este archivo.
 
+## [1.5.27] - 2026-12-02
+
+### Corregido
+- Ampliada la profundidad de recorrido en `collectStrings` y `findVideoNodesDeep` dentro de la pestaña **Vídeos** (`/videos`), evitando cortes prematuros en estructuras anidadas de YouTube (`lockupViewModel`, `contentMetadataViewModel`, etc.) y falsos positivos de inactividad en canales con actividad reciente.
+- Simplificada la comprobación de nodos de *playlist* para evitar llamadas pesadas a `JSON.stringify` durante el rastreo de vídeos.
+
+## [1.5.26] - 2026-12-02
+
+### Cambiado
+- Priorizada la lectura estricta en la pestaña **Vídeos** (`/videos`) evitando caer en el árbol completo de `browseRoot` o leer bloques destacados, listas o vídeos antiguos de la pestaña de **Inicio**.
+- Refinado el filtrado de nodos de *playlist* y la extracción de la primera fecha válida dentro del ámbito de la pestaña de subidas.
+
+## [1.5.25] - 2026-12-02
+
+### Mejorado
+- Reforzada la localización específica de la pestaña de vídeos (`findVideosTab`) y la delimitación del ámbito de análisis (`videosScope`) para obtener el último vídeo publicado directamente desde **Vídeos**.
+
 ## [1.5.24] - 2026-12-01
 
 ### Corregido
