@@ -594,13 +594,13 @@
       buttons: 1
     };
 
-    try { el.focus?.({ preventScroll: true }); } catch {}
-    try { el.dispatchEvent(new PointerEvent('pointerdown', { ...common, pointerId: 1, pointerType: 'mouse', isPrimary: true })); } catch {}
-    try { el.dispatchEvent(new MouseEvent('mousedown', common)); } catch {}
-    try { el.dispatchEvent(new PointerEvent('pointerup', { ...common, buttons: 0, pointerId: 1, pointerType: 'mouse', isPrimary: true })); } catch {}
-    try { el.dispatchEvent(new MouseEvent('mouseup', { ...common, buttons: 0 })); } catch {}
+    try { el.focus?.({ preventScroll: true }); } catch { }
+    try { el.dispatchEvent(new PointerEvent('pointerdown', { ...common, pointerId: 1, pointerType: 'mouse', isPrimary: true })); } catch { }
+    try { el.dispatchEvent(new MouseEvent('mousedown', common)); } catch { }
+    try { el.dispatchEvent(new PointerEvent('pointerup', { ...common, buttons: 0, pointerId: 1, pointerType: 'mouse', isPrimary: true })); } catch { }
+    try { el.dispatchEvent(new MouseEvent('mouseup', { ...common, buttons: 0 })); } catch { }
     el.click?.();
-    try { el.dispatchEvent(new MouseEvent('click', { ...common, buttons: 0 })); } catch {}
+    try { el.dispatchEvent(new MouseEvent('click', { ...common, buttons: 0 })); } catch { }
   }
 
   function isButtonUnsubscribed(btn) {
@@ -1433,9 +1433,9 @@
 
     const filteredChannels = normQuery
       ? baseChannels.filter(c =>
-          normalizeText(c.name).includes(normQuery) ||
-          normalizeText(c.path).includes(normQuery)
-        )
+        normalizeText(c.name).includes(normQuery) ||
+        normalizeText(c.path).includes(normQuery)
+      )
       : baseChannels;
 
     const notFoundChannels = sortChannelsList(
@@ -1931,7 +1931,7 @@
       if (activeTag !== 'SELECT' && activeTag !== 'INPUT' && activeTag !== 'BUTTON') {
         searchInput.focus({ preventScroll: true });
         const len = searchInput.value.length;
-        try { searchInput.setSelectionRange(len, len); } catch {}
+        try { searchInput.setSelectionRange(len, len); } catch { }
       }
     }
   }
